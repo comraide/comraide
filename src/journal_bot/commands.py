@@ -6,7 +6,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from journal_bot.i18n import catalog_text
 from journal_bot.persistence import RetryOutcome, command_name
 from journal_bot.reporting import (
-    ALLOWED_EVENT_TYPES,
     format_list,
     format_stats,
     list_events,
@@ -26,25 +25,29 @@ def _parse_date(value: str) -> date | None:
 
 
 def _usage(command: str, *, locale: str) -> str:
-    return catalog_text(
-        locale,
-        "bot.command_usage",
-        command = command,
-        types   = ", ".join(ALLOWED_EVENT_TYPES),
-    )
+    return catalog_text(locale, "bot.command_usage", command=command)
+
+
+_TAG_RE = re.compile(r"^[\w][\w-]{0,62}$", re.UNICODE)
+
+
+def _parse_tag(value: str) -> str | None:
+    if _TAG_RE.fullmatch(value) is None:
+        return None
+    return value.lower()
 
 
 def _parse_period(parts: list[str], command: str, *, locale: str) -> tuple[str, date, date] | str:
     if len(parts) != 4:
         return _usage(command, locale=locale)
-    event_type = parts[1]
-    if event_type not in ALLOWED_EVENT_TYPES:
+    tag = _parse_tag(parts[1])
+    if tag is None:
         return _usage(command, locale=locale)
     date_from = _parse_date(parts[2])
     date_to   = _parse_date(parts[3])
     if date_from is None or date_to is None or date_from > date_to:
         return _usage(command, locale=locale)
-    return event_type, date_from, date_to
+    return tag, date_from, date_to
 
 
 async def command_response(
@@ -64,25 +67,25 @@ async def command_response(
         parsed = _parse_period(parts, name, locale=locale)
         if isinstance(parsed, str):
             return parsed
-        event_type, date_from, date_to = parsed
+        tag, date_from, date_to = parsed
         if name == "list":
             events, total = await list_events(
                 session,
-                user_id    = user_id,
-                event_type = event_type,
-                date_from  = date_from,
-                date_to    = date_to,
-                limit      = 10,
+                user_id   = user_id,
+                tag       = tag,
+                date_from = date_from,
+                date_to   = date_to,
+                limit     = 10,
             )
             return format_list(events, total, max_chars=max_reply_chars, locale=locale)
         summary = await stats_events(
             session,
-            user_id    = user_id,
-            event_type = event_type,
-            date_from  = date_from,
-            date_to    = date_to,
+            user_id   = user_id,
+            tag       = tag,
+            date_from = date_from,
+            date_to   = date_to,
         )
-        return format_stats(event_type, summary, locale=locale)
+        return format_stats(summary, locale=locale)
     if name == "retry":
         if len(parts) != 1:
             return catalog_text(locale, "bot.retry_usage_with_arguments")

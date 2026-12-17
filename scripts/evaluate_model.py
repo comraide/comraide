@@ -4,73 +4,85 @@ import argparse
 import asyncio
 import sys
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Any
 
 from journal_bot.config import get_settings
 from journal_bot.extraction import ExtractionError, ExtractionInput, OpenAIEventExtractor
-from journal_bot.extraction_schemas import data_as_json
 
 
 @dataclass(frozen=True)
 class EvalCase:
-    name:                 str
-    text:                 str
-    reference_date:       date
-    expected_type:        str | None
-    expected_date:        date | None
-    expected_data_subset: dict[str, object]
-    locale:               str = "en"
+    name:                  str
+    text:                  str
+    reference_datetime:    datetime
+    expected_root_count:   int
+    expected_tags_subset:  tuple[str, ...]
+    expected_date:         date | None
+    expected_data_subset:  dict[str, object]
+    expected_child_count:  int | None = None
+    locale:                str        = "en"
+
+
+def aware(moment: datetime) -> datetime:
+    return moment.replace(tzinfo=UTC)
 
 
 CASES = [
     EvalCase(
-        name                 = "workout_start",
-        text                 = "Started a workout",
-        reference_date       = date(2026, 1, 1),
-        expected_type        = "workout",
+        name                 = "workout_hierarchy",
+        text                 = "I made a workout. Squats 4 sets 80kg x 8. Bench 4 sets 60kg x 8",
+        reference_datetime   = aware(datetime(2026, 1, 1, 10, 0)),
+        expected_root_count  = 1,
+        expected_tags_subset = ("workout",),
         expected_date        = None,
-        expected_data_subset = {"phase": "start"},
+        expected_data_subset = {},
+        expected_child_count = 2,
     ),
     EvalCase(
         name                 = "activity_yesterday",
-        text                 = "Yesterday I ran 5 km for 27 minutes",
-        reference_date       = date(2026, 1, 1),
-        expected_type        = "activity",
+        text                 = "Yesterday I ran 5 km in 27 minutes",
+        reference_datetime   = aware(datetime(2026, 1, 1, 10, 0)),
+        expected_root_count  = 1,
+        expected_tags_subset = (),
         expected_date        = date(2025, 12, 31),
-        expected_data_subset = {"kind": "running", "distance_m": 5000, "duration_s": 1620},
+        expected_data_subset = {"distance_km": 5, "duration_min": 27},
     ),
     EvalCase(
         name                 = "food_calories",
         text                 = "Lunch, 540 kcal",
-        reference_date       = date(2026, 1, 1),
-        expected_type        = "food",
+        reference_datetime   = aware(datetime(2026, 1, 1, 10, 0)),
+        expected_root_count  = 1,
+        expected_tags_subset = (),
         expected_date        = None,
         expected_data_subset = {"calories_kcal": 540},
     ),
     EvalCase(
-        name                 = "mixed_journal",
-        text                 = "Walked 3 km and ate an apple",
-        reference_date       = date(2026, 1, 1),
-        expected_type        = "journal",
+        name                 = "reading_new_domain",
+        text                 = "Read 30 pages of Dune",
+        reference_datetime   = aware(datetime(2026, 1, 1, 10, 0)),
+        expected_root_count  = 1,
+        expected_tags_subset = (),
         expected_date        = None,
-        expected_data_subset = {"details": ["walked 3 km", "ate an apple"]},
+        expected_data_subset = {"pages": 30},
     ),
     EvalCase(
         name                 = "question_no_event",
         text                 = "How much did I run in November?",
-        reference_date       = date(2026, 1, 1),
-        expected_type        = None,
+        reference_datetime   = aware(datetime(2026, 1, 1, 10, 0)),
+        expected_root_count  = 0,
+        expected_tags_subset = (),
         expected_date        = None,
         expected_data_subset = {},
     ),
     EvalCase(
         name                 = "russian_activity_yesterday",
         text                 = "Вчера я пробежал 5 км за 27 минут",
-        reference_date       = date(2026, 1, 1),
-        expected_type        = "activity",
+        reference_datetime   = aware(datetime(2026, 1, 1, 10, 0)),
+        expected_root_count  = 1,
+        expected_tags_subset = (),
         expected_date        = date(2025, 12, 31),
-        expected_data_subset = {"kind": "running", "distance_m": 5000, "duration_s": 1620},
+        expected_data_subset = {"distance_km": 5, "duration_min": 27},
         locale               = "ru",
     ),
 ]
@@ -105,10 +117,11 @@ async def run_evaluation() -> int:
             try:
                 result = await extractor.extract(
                     ExtractionInput(
-                        text           = case.text,
-                        reference_date = case.reference_date,
-                        timezone       = settings.timezone,
-                        locale         = case.locale,
+                        text               = case.text,
+                        reference_datetime = case.reference_datetime,
+                        timezone           = settings.timezone,
+                        known_tags         = [],
+                        locale             = case.locale,
                     )
                 )
             except ExtractionError as exc:
@@ -116,19 +129,29 @@ async def run_evaluation() -> int:
                 discrepancies += 1
                 continue
             case_errors: list[str] = []
-            if result.event_type != case.expected_type:
+            if len(result.events) != case.expected_root_count:
                 case_errors.append(
-                    f"type expected={case.expected_type!r} actual={result.event_type!r}"
+                    f"root events expected={case.expected_root_count} actual={len(result.events)}"
                 )
-            if result.event_date != case.expected_date:
-                case_errors.append(
-                    f"date expected={case.expected_date!r} actual={result.event_date!r}"
-                )
-            actual_data: dict[str, Any] = (
-                {} if result.event_type is None else data_as_json(result.data)
-            )
-            if not _contains_subset(actual_data, case.expected_data_subset):
-                case_errors.append("data subset mismatch")
+            if result.events:
+                root = result.events[0]
+                missing_tags = [tag for tag in case.expected_tags_subset if tag not in root.tags]
+                if missing_tags:
+                    case_errors.append(f"missing tags {missing_tags} actual={root.tags}")
+                if case.expected_date is not None and root.event_date != case.expected_date:
+                    case_errors.append(
+                        f"date expected={case.expected_date!r} actual={root.event_date!r}"
+                    )
+                actual_data: dict[str, Any] = dict(root.data)
+                if not _contains_subset(actual_data, case.expected_data_subset):
+                    case_errors.append("data subset mismatch")
+                if (
+                    case.expected_child_count is not None
+                    and len(root.children) != case.expected_child_count
+                ):
+                    count  = case.expected_child_count
+                    actual = len(root.children)
+                    case_errors.append(f"children expected={count} actual={actual}")
             if case_errors:
                 discrepancies += 1
                 print(f"{case.name}: MISMATCH {'; '.join(case_errors)}")

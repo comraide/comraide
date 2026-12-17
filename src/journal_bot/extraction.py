@@ -1,7 +1,7 @@
 import json
 import logging
 from dataclasses import dataclass
-from datetime import date
+from datetime import datetime
 from typing import Protocol, cast
 
 from openai import (
@@ -16,6 +16,7 @@ from openai.types.chat.completion_create_params import ResponseFormat
 from openai.types.shared_params.response_format_json_schema import ResponseFormatJSONSchema
 
 from journal_bot.extraction_schemas import (
+    EXTRACTION_JSON_SCHEMA,
     ExtractionResult,
     ExtractionValidationError,
     validate_extraction_payload,
@@ -27,34 +28,14 @@ MAX_MODEL_OUTPUT_CHARS = 20000
 
 llm_logger = logging.getLogger("journal_bot.llm")
 
-EXTRACTION_JSON_SCHEMA: dict[str, object] = {
-    "type": "object",
-    "additionalProperties": False,
-    "properties": {
-        "event_type": {
-            "anyOf": [
-                {"type": "string", "enum": ["workout", "activity", "food", "journal"]},
-                {"type": "null"},
-            ]
-        },
-        "event_date": {
-            "anyOf": [
-                {"type": "string", "format": "date"},
-                {"type": "null"},
-            ]
-        },
-        "data": {"type": "object"},
-    },
-    "required": ["event_type", "event_date", "data"],
-}
-
 
 @dataclass(frozen=True, slots=True)
 class ExtractionInput:
-    text:           str
-    reference_date: date
-    timezone:       str
-    locale:         str
+    text:               str
+    reference_datetime: datetime
+    timezone:           str
+    known_tags:         list[str]
+    locale:             str
 
 
 class EventExtractor(Protocol):
@@ -96,8 +77,9 @@ class OpenAIEventExtractor:
     async def extract(self, extraction_input: ExtractionInput) -> ExtractionResult:
         user_payload = {
             "text": extraction_input.text,
-            "reference_date": extraction_input.reference_date.isoformat(),
+            "reference_datetime": extraction_input.reference_datetime.isoformat(),
             "timezone": extraction_input.timezone,
+            "known_tags": extraction_input.known_tags,
         }
         if self._structured_output:
             json_schema: ResponseFormatJSONSchema = {
@@ -113,10 +95,10 @@ class OpenAIEventExtractor:
             response_format = cast(ResponseFormat, {"type": "json_object"})
         system_prompt = catalog_text(extraction_input.locale, "llm.extraction.system")
         llm_logger.debug(
-            "llm request model=%s locale=%s reference_date=%s text=\"%s\"",
+            "llm request model=%s locale=%s reference_datetime=%s text=\"%s\"",
             self._model,
             extraction_input.locale,
-            extraction_input.reference_date.isoformat(),
+            extraction_input.reference_datetime.isoformat(),
             truncate_content(extraction_input.text),
         )
         try:
@@ -153,9 +135,5 @@ class OpenAIEventExtractor:
             result = validate_extraction_payload(payload)
         except ExtractionValidationError as exc:
             raise ExtractionError("model_invalid_schema", retryable=False) from exc
-        llm_logger.debug(
-            "llm response event_type=%s event_date=%s",
-            result.event_type,
-            result.event_date,
-        )
+        llm_logger.debug("llm response events=%s", len(result.events))
         return result

@@ -14,6 +14,7 @@ from alembic import command
 from journal_bot.config import Settings
 from journal_bot.main import build_application
 from journal_bot.persistence import (
+    EventRow,
     MessageRow,
     UserRow,
     create_engine_for_url,
@@ -79,11 +80,11 @@ async def session_factory(
 ) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
     engine = create_engine_for_url(test_database_url, pool_size=4)
     async with engine.begin() as connection:
-        await connection.execute(text("TRUNCATE messages, users"))
+        await connection.execute(text("TRUNCATE messages, users CASCADE"))
     factory = create_session_factory(engine)
     yield factory
     async with engine.begin() as connection:
-        await connection.execute(text("TRUNCATE messages, users"))
+        await connection.execute(text("TRUNCATE messages, users CASCADE"))
     await engine.dispose()
 
 
@@ -135,6 +136,12 @@ async def fetch_messages(
         rows = await session.scalars(
             select(MessageRow).order_by(MessageRow.telegram_message_id, MessageRow.direction)
         )
+        return list(rows.all())
+
+
+async def fetch_events(session_factory: async_sessionmaker[AsyncSession]) -> list[EventRow]:
+    async with session_factory() as session:
+        rows = await session.scalars(select(EventRow).order_by(EventRow.id))
         return list(rows.all())
 
 

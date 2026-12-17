@@ -1,155 +1,29 @@
 import math
+import re
 from datetime import date
-from typing import Annotated, Literal
+from typing import Annotated
 
-from pydantic import (
-    BaseModel,
-    BeforeValidator,
-    ConfigDict,
-    Field,
-    StrictInt,
-    field_validator,
-    model_validator,
-)
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-MAX_TEXT_ITEMS   = 20
-MAX_STRING_CHARS = 200
+MAX_ROOT_EVENTS     = 5
+MAX_CHILD_EVENTS    = 20
+MAX_TAGS_PER_EVENT  = 5
+MAX_TAG_CHARS       = 32
+MAX_DATA_KEYS       = 20
+MAX_DATA_DEPTH      = 4
+MAX_DATA_ITEMS      = 60
+MAX_DATA_STRING     = 200
 
-
-def _finite_non_negative_number(value: object) -> object:
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        raise ValueError("expected a JSON number")
-    if isinstance(value, float) and not math.isfinite(value):
-        raise ValueError("number must be finite")
-    if value < 0:
-        raise ValueError("number must be non-negative")
-    return value
+_TAG_RE = re.compile(r"^\w[\w-]*$", re.UNICODE)
 
 
-NonNegativeNumber = Annotated[int | float, BeforeValidator(_finite_non_negative_number)]
-PositiveCount     = Annotated[StrictInt, Field(gt=0, le=10000)]
-ShortText         = Annotated[str, Field(min_length=1, max_length=MAX_STRING_CHARS)]
-WorkoutPhase      = Literal["start", "end"]
-
-
-class StrictSchema(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-
-class WorkoutSet(StrictSchema):
-    weight_kg: NonNegativeNumber | None = None
-    reps:      PositiveCount
-
-    @model_validator(mode="after")
-    def validate_set(self) -> WorkoutSet:
-        if self.weight_kg is None and self.reps is None:
-            raise ValueError("a set needs a measurement")
-        return self
-
-
-WorkoutSets = Annotated[list[WorkoutSet], Field(min_length=1, max_length=MAX_TEXT_ITEMS)]
-
-
-class WorkoutData(StrictSchema):
-    phase:    WorkoutPhase | None = None
-    exercise: ShortText | None    = None
-    sets:     WorkoutSets | None  = None
-
-    @model_validator(mode="after")
-    def validate_content(self) -> WorkoutData:
-        if self.phase is None and self.exercise is None and self.sets is None:
-            raise ValueError("workout data must not be empty")
-        return self
-
-
-class ActivityData(StrictSchema):
-    kind:       Literal["walking", "running", "cycling", "swimming", "other"] | None = None
-    phase:      Literal["start", "end"] | None                                       = None
-    distance_m: NonNegativeNumber | None                                             = None
-    duration_s: NonNegativeNumber | None                                             = None
-
-    @model_validator(mode="after")
-    def validate_content(self) -> ActivityData:
-        if (
-            self.kind is None
-            and self.phase is None
-            and self.distance_m is None
-            and self.duration_s is None
-        ):
-            raise ValueError("activity data must not be empty")
-        return self
-
-
-class FoodItem(StrictSchema):
-    name:     ShortText
-    count:    PositiveCount | None     = None
-    weight_g: NonNegativeNumber | None = None
-
-
-FoodItems = Annotated[list[FoodItem], Field(min_length=1, max_length=MAX_TEXT_ITEMS)]
-
-
-class FoodData(StrictSchema):
-    items:         FoodItems | None         = None
-    calories_kcal: NonNegativeNumber | None = None
-
-    @model_validator(mode="after")
-    def validate_content(self) -> FoodData:
-        if self.items is None and self.calories_kcal is None:
-            raise ValueError("food data must not be empty")
-        return self
-
-
-class JournalData(StrictSchema):
-    tags:    Annotated[list[ShortText], Field(max_length=10)] | None = None
-    details: Annotated[list[ShortText], Field(max_length=10)] | None = None
-
-
-class WorkoutEvent(StrictSchema):
-    event_type: Literal["workout"]
-    event_date: date | None
-    data:       WorkoutData
-
-
-class ActivityEvent(StrictSchema):
-    event_type: Literal["activity"]
-    event_date: date | None
-    data:       ActivityData
-
-
-class FoodEvent(StrictSchema):
-    event_type: Literal["food"]
-    event_date: date | None
-    data:       FoodData
-
-
-class JournalEvent(StrictSchema):
-    event_type: Literal["journal"]
-    event_date: date | None
-    data:       JournalData
-
-
-class NoEvent(StrictSchema):
-    event_type: None
-    event_date: None
-    data:       dict[str, object]
-
-    @field_validator("data")
-    @classmethod
-    def validate_empty_data(cls, value: dict[str, object]) -> dict[str, object]:
-        if value:
-            raise ValueError("no-event data must be empty")
-        return value
-
-
-type ExtractionResult = WorkoutEvent | ActivityEvent | FoodEvent | JournalEvent | NoEvent
-
-_EVENT_MODELS: dict[object, type[WorkoutEvent | ActivityEvent | FoodEvent | JournalEvent]] = {
-    "workout": WorkoutEvent,
-    "activity": ActivityEvent,
-    "food": FoodEvent,
-    "journal": JournalEvent,
-}
+def _valid_tag(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) <= MAX_TAG_CHARS
+        and value == value.strip().lower()
+        and _TAG_RE.fullmatch(value) is not None
+    )
 
 
 def _json_depth(value: object) -> int:
@@ -165,32 +39,158 @@ def _json_depth(value: object) -> int:
     return max_depth
 
 
+def _json_items(value: object) -> int:
+    count = 0
+    stack: list[object] = [value]
+    while stack:
+        current = stack.pop()
+        count  += 1
+        if isinstance(current, dict):
+            stack.extend(current.values())
+        elif isinstance(current, list):
+            stack.extend(current)
+    return count
+
+
+def validate_data_object(value: object) -> dict[str, object]:
+    """Validate a free-form measurement/details object with strict size and type limits."""
+    if not isinstance(value, dict):
+        raise ValueError("event data must be a JSON object")
+    if len(value) > MAX_DATA_KEYS:
+        raise ValueError("event data has too many keys")
+    if _json_depth(value) > MAX_DATA_DEPTH:
+        raise ValueError("event data is nested too deeply")
+    if _json_items(value) > MAX_DATA_ITEMS:
+        raise ValueError("event data has too many items")
+    for key in value:
+        if not isinstance(key, str) or not key or len(key) > 60 or key != key.strip():
+            raise ValueError("event data keys must be short clean strings")
+    stack: list[object] = list(value.values())
+    while stack:
+        item = stack.pop()
+        if isinstance(item, bool) or item is None:
+            continue
+        if isinstance(item, int | float):
+            if isinstance(item, float) and not math.isfinite(item):
+                raise ValueError("numbers must be finite")
+        elif isinstance(item, str):
+            if len(item) > MAX_DATA_STRING:
+                raise ValueError("strings in event data are too long")
+        elif isinstance(item, list):
+            stack.extend(item)
+        elif isinstance(item, dict):
+            stack.extend(item.values())
+        else:
+            raise ValueError("unsupported value type in event data")
+    return value
+
+
+class StrictSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+Tags = Annotated[list[str], Field(min_length=1, max_length=MAX_TAGS_PER_EVENT)]
+
+
+def validate_tags(value: object) -> list[str]:
+    if not isinstance(value, list) or not value:
+        raise ValueError("tags must be a non-empty list")
+    if len(value) > MAX_TAGS_PER_EVENT:
+        raise ValueError("too many tags")
+    tags: list[str] = []
+    for item in value:
+        if not _valid_tag(item):
+            raise ValueError(
+                "tags must be lowercase alphanumeric words with optional dashes/underscores"
+            )
+        if item not in tags:
+            tags.append(item)
+    return tags
+
+
+class ExtractedChild(StrictSchema):
+    tags:       Tags
+    event_date: date | None       = None
+    data:       dict[str, object] = {}
+
+    @field_validator("tags", mode="before")
+    @classmethod
+    def check_tags(cls, value: object) -> object:
+        return validate_tags(value)
+
+    @field_validator("data", mode="before")
+    @classmethod
+    def check_data(cls, value: object) -> object:
+        return validate_data_object(value)
+
+
+class ExtractedEvent(ExtractedChild):
+    children: Annotated[list[ExtractedChild], Field(max_length=MAX_CHILD_EVENTS)] = []
+
+
+class ExtractionResult(StrictSchema):
+    """The model response: a flat list of root events with one level of children."""
+
+    events: Annotated[list[ExtractedEvent], Field(max_length=MAX_ROOT_EVENTS)]
+
+
 class ExtractionValidationError(ValueError):
     pass
 
 
 def validate_extraction_payload(payload: object) -> ExtractionResult:
-    """Validate the discriminated extraction result without best-effort cleanup."""
-    if not isinstance(payload, dict):
-        raise ExtractionValidationError("model output is not a JSON object")
-    if _json_depth(payload) > 8:
-        raise ExtractionValidationError("model output is nested too deeply")
-    event_type = payload.get("event_type")
     try:
-        if event_type is None:
-            return NoEvent.model_validate(payload)
-        model = _EVENT_MODELS[event_type]
-    except KeyError as exc:
-        raise ExtractionValidationError("unknown event_type") from exc
+        return ExtractionResult.model_validate(payload)
     except ValueError as exc:
-        raise ExtractionValidationError("model output failed schema validation") from exc
-    try:
-        return model.model_validate(payload)
-    except ValueError as exc:
-        raise ExtractionValidationError("model output failed schema validation") from exc
+        raise ExtractionValidationError(str(exc)[:200]) from exc
 
 
-def data_as_json(data: object) -> dict[str, object]:
-    if isinstance(data, JournalData | WorkoutData | ActivityData | FoodData):
-        return data.model_dump(mode="json", exclude_none=True)
-    raise TypeError("unsupported extraction data")
+EXTRACTION_JSON_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["events"],
+    "properties": {
+        "events": {
+            "type": "array",
+            "maxItems": MAX_ROOT_EVENTS,
+            "items": {"$ref": "#/$defs/root_event"},
+        }
+    },
+    "$defs": {
+        "root_event": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["tags", "event_date", "data", "children"],
+            "properties": {
+                "tags": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": MAX_TAGS_PER_EVENT,
+                    "items": {"type": "string", "maxLength": MAX_TAG_CHARS},
+                },
+                "event_date": {"type": ["string", "null"]},
+                "data": {"type": "object"},
+                "children": {
+                    "type": "array",
+                    "maxItems": MAX_CHILD_EVENTS,
+                    "items": {"$ref": "#/$defs/child_event"},
+                },
+            },
+        },
+        "child_event": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["tags", "event_date", "data"],
+            "properties": {
+                "tags": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": MAX_TAGS_PER_EVENT,
+                    "items": {"type": "string", "maxLength": MAX_TAG_CHARS},
+                },
+                "event_date": {"type": ["string", "null"]},
+                "data": {"type": "object"},
+            },
+        },
+    },
+}

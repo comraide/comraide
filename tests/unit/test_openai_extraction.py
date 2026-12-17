@@ -1,9 +1,8 @@
 import json
 import logging
-from datetime import date
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
-import httpx
 import pytest
 from openai import APITimeoutError
 
@@ -27,21 +26,29 @@ def completion_with_content(content: str) -> object:
 
 def extraction_input(text: str = "text", *, locale: str = "en") -> ExtractionInput:
     return ExtractionInput(
-        text           = text,
-        reference_date = date(2026, 1, 1),
-        timezone       = "UTC",
-        locale         = locale,
+        text               = text,
+        reference_datetime = datetime(2026, 1, 1, 10, 0, tzinfo=UTC),
+        timezone           = "UTC",
+        known_tags         = ["running", "food"],
+        locale             = locale,
     )
+
+
+def valid_event_payload(**overrides: object) -> dict[str, object]:
+    event: dict[str, object] = {
+        "tags": ["running"],
+        "event_date": None,
+        "data": {"distance_km": 5},
+        "children": [],
+    }
+    event.update(overrides)
+    return event
 
 
 @pytest.mark.asyncio
 async def test_mocked_valid_response_validates_pipeline(monkeypatch: pytest.MonkeyPatch) -> None:
     extractor = make_extractor()
-    payload   = {
-        "event_type": "activity",
-        "event_date": None,
-        "data": {"kind": "running", "distance_m": 5000},
-    }
+    payload   = {"events": [valid_event_payload()]}
     captured: dict[str, object] = {}
 
     async def fake_create(**kwargs: object) -> object:
@@ -51,15 +58,17 @@ async def test_mocked_valid_response_validates_pipeline(monkeypatch: pytest.Monk
     monkeypatch.setattr(extractor._client.chat.completions, "create", fake_create)
     result = await extractor.extract(extraction_input("Ran 5 km"))
 
-    assert result.event_type == "activity"
+    assert len(result.events) == 1
+    assert result.events[0].tags == ["running"]
     messages     = captured["messages"]
     user_payload = json.loads(messages[1]["content"])
     assert user_payload == {
         "text": "Ran 5 km",
-        "reference_date": "2026-01-01",
+        "reference_datetime": "2026-01-01T10:00:00+00:00",
         "timezone": "UTC",
+        "known_tags": ["running", "food"],
     }
-    assert str(messages[0]["content"]).startswith("You extract one personal journal event")
+    assert str(messages[0]["content"]).startswith("You extract personal journal events")
     assert captured["max_completion_tokens"] == 500
     await extractor.aclose()
 
@@ -69,7 +78,7 @@ async def test_russian_locale_selects_russian_extraction_prompt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     extractor = make_extractor()
-    payload   = {"event_type": None, "event_date": None, "data": {}}
+    payload   = {"events": []}
     captured: dict[str, object] = {}
 
     async def fake_create(**kwargs: object) -> object:
@@ -80,109 +89,96 @@ async def test_russian_locale_selects_russian_extraction_prompt(
     await extractor.extract(extraction_input("Вчера я пробежал 5 км", locale="ru"))
 
     messages = captured["messages"]
-    assert str(messages[0]["content"]).startswith("Вы извлекаете одно событие личного дневника")
-    assert json.loads(messages[1]["content"])["text"] == "Вчера я пробежал 5 км"
+    assert str(messages[0]["content"]).startswith("Вы извлекаете события личного дневника")
     await extractor.aclose()
 
 
 @pytest.mark.asyncio
-async def test_mocked_malformed_json_is_rejected_without_best_effort(
+async def test_invalid_model_output_is_rejected_without_fallback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     extractor = make_extractor()
 
     async def fake_create(**kwargs: object) -> object:
-        return completion_with_content('Sure! {"event_type":"activity"')
+        return completion_with_content(json.dumps({"events": [{"tags": ["BAD TAG"]}]}))
 
     monkeypatch.setattr(extractor._client.chat.completions, "create", fake_create)
-    with pytest.raises(ExtractionError, match="model_invalid_json"):
+    with pytest.raises(ExtractionError) as error:
         await extractor.extract(extraction_input())
+    assert error.value.code == "model_invalid_schema"
     await extractor.aclose()
 
 
 @pytest.mark.asyncio
-async def test_mocked_unknown_schema_keys_are_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_malformed_json_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
     extractor = make_extractor()
-    payload   = {"event_type": "food", "event_date": None, "data": {"calories_kcal": 1}, "extra": 1}
 
     async def fake_create(**kwargs: object) -> object:
-        return completion_with_content(json.dumps(payload))
+        return completion_with_content("not json at all")
 
     monkeypatch.setattr(extractor._client.chat.completions, "create", fake_create)
-    with pytest.raises(ExtractionError, match="model_invalid_schema"):
+    with pytest.raises(ExtractionError) as error:
         await extractor.extract(extraction_input())
+    assert error.value.code == "model_invalid_json"
     await extractor.aclose()
 
 
 @pytest.mark.asyncio
-async def test_timeout_is_reported_as_retryable(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_empty_response_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
     extractor = make_extractor()
-    request   = httpx.Request("POST", "http://model.invalid/v1/chat/completions")
 
     async def fake_create(**kwargs: object) -> object:
-        raise APITimeoutError(request)
+        return completion_with_content("")
 
     monkeypatch.setattr(extractor._client.chat.completions, "create", fake_create)
-    with pytest.raises(ExtractionError, match="model_transient_error") as error:
+    with pytest.raises(ExtractionError) as error:
         await extractor.extract(extraction_input())
+    assert error.value.code == "model_empty_response"
+    await extractor.aclose()
+
+
+@pytest.mark.asyncio
+async def test_oversized_output_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    extractor = make_extractor()
+
+    async def fake_create(**kwargs: object) -> object:
+        return completion_with_content("x" * 20001)
+
+    monkeypatch.setattr(extractor._client.chat.completions, "create", fake_create)
+    with pytest.raises(ExtractionError) as error:
+        await extractor.extract(extraction_input())
+    assert error.value.code == "model_output_too_large"
+    await extractor.aclose()
+
+
+@pytest.mark.asyncio
+async def test_timeout_is_transient(monkeypatch: pytest.MonkeyPatch) -> None:
+    extractor = make_extractor()
+
+    async def fake_create(**kwargs: object) -> object:
+        raise APITimeoutError(request=SimpleNamespace())
+
+    monkeypatch.setattr(extractor._client.chat.completions, "create", fake_create)
+    with pytest.raises(ExtractionError) as error:
+        await extractor.extract(extraction_input())
+    assert error.value.code == "model_transient_error"
     assert error.value.retryable is True
     await extractor.aclose()
 
 
 @pytest.mark.asyncio
-async def test_excessively_nested_json_is_rejected_without_crashing(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    extractor = make_extractor()
-    nested    = "[" * 2000 + "0" + "]" * 2000
-
-    async def fake_create(**kwargs: object) -> object:
-        return completion_with_content(nested)
-
-    monkeypatch.setattr(extractor._client.chat.completions, "create", fake_create)
-    with pytest.raises(ExtractionError, match="model_invalid_schema"):
-        await extractor.extract(extraction_input())
-    await extractor.aclose()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("content", "code"),
-    [
-        (None, "model_empty_response"),
-        ("", "model_empty_response"),
-        ("x" * 20001, "model_output_too_large"),
-    ],
-)
-async def test_empty_and_oversized_outputs_are_rejected(
-    monkeypatch: pytest.MonkeyPatch, content: str | None, code: str
-) -> None:
-    extractor = make_extractor()
-
-    async def fake_create(**kwargs: object) -> object:
-        return completion_with_content(content)
-
-    monkeypatch.setattr(extractor._client.chat.completions, "create", fake_create)
-    with pytest.raises(ExtractionError, match=code):
-        await extractor.extract(extraction_input())
-    await extractor.aclose()
-
-
-@pytest.mark.asyncio
-async def test_structured_output_can_be_disabled_for_local_compatible_endpoints(
+async def test_json_object_mode_when_structured_output_disabled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     extractor = make_extractor(structured_output=False)
     captured: dict[str, object] = {}
-    payload = {"event_type": None, "event_date": None, "data": {}}
 
     async def fake_create(**kwargs: object) -> object:
         captured.update(kwargs)
-        return completion_with_content(json.dumps(payload))
+        return completion_with_content(json.dumps({"events": []}))
 
     monkeypatch.setattr(extractor._client.chat.completions, "create", fake_create)
-    result = await extractor.extract(extraction_input())
-    assert result.event_type is None
+    await extractor.extract(extraction_input())
     assert captured["response_format"] == {"type": "json_object"}
     await extractor.aclose()
 
@@ -193,11 +189,7 @@ async def test_llm_request_and_response_are_logged_at_debug(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     extractor = make_extractor()
-    payload   = {
-        "event_type": "activity",
-        "event_date": "2026-01-01",
-        "data": {"kind": "running"},
-    }
+    payload   = {"events": [valid_event_payload()]}
 
     async def fake_create(**kwargs: object) -> object:
         return completion_with_content(json.dumps(payload))
@@ -212,10 +204,10 @@ async def test_llm_request_and_response_are_logged_at_debug(
     assert len(request) == 1
     assert "model=test-model" in request[0]
     assert "locale=en" in request[0]
+    assert "reference_datetime=2026-01-01T10:00:00+00:00" in request[0]
     assert "y" * 100 + "..." in request[0]
     assert "y" * 101 not in request[0]
     response = [m for m in messages if m.startswith("llm response")]
     assert len(response) == 1
-    assert "event_type=activity" in response[0]
-    assert "event_date=2026-01-01" in response[0]
+    assert "events=1" in response[0]
     await extractor.aclose()

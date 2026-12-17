@@ -71,8 +71,9 @@ class ReplyService:
     ) -> bool:
         try:
             sent = await self._sender.send_message(chat_id=chat_id, text=text)
-        except TelegramSendError:
-            logger.warning("telegram reply send failed")
+        except TelegramSendError as exc:
+            # Transient and retried by Telegram redelivery: concise entry without a traceback.
+            logger.warning("telegram reply send failed: %s: %s", type(exc).__name__, exc)
             return False
         telegram_out.debug(
             "answer sent user_id=%s chat_id=%s text=\"%s\"",
@@ -96,6 +97,7 @@ class ReplyService:
                 await session.commit()
         except SQLAlchemyError:
             # A committed event must not be invalidated by transcript persistence failure.
-            logger.warning("outbound transcript persistence failed")
+            # This is an operational fault: keep the full traceback for investigation.
+            logger.exception("outbound transcript persistence failed")
             return False
         return True

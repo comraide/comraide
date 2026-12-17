@@ -1,22 +1,46 @@
 import asyncio
 import logging
+from datetime import date
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from journal_bot.dates import deterministic_event_date, local_reference_date
+from journal_bot.dates import local_reference_datetime, months_before
 from journal_bot.extraction import EventExtractor, ExtractionError, ExtractionInput
-from journal_bot.extraction_schemas import NoEvent, data_as_json
+from journal_bot.extraction_schemas import ExtractedChild, ExtractedEvent
 from journal_bot.formatting import confirmation_text, extraction_failure_text, no_event_text
-from journal_bot.normalization import normalize_event_data
 from journal_bot.persistence import (
+    EventChildInput,
+    EventInput,
     PendingMessage,
     apply_extraction_failure,
     apply_extraction_result,
+    distinct_tags_since,
     next_pending,
 )
 from journal_bot.telegram_io import ReplyService
 
 logger = logging.getLogger(__name__)
+
+TAG_SUGGESTION_MONTHS = 3
+TAG_SUGGESTION_LIMIT  = 100
+
+
+def _child_input(child: ExtractedChild, fallback_date: date) -> EventChildInput:
+    return EventChildInput(
+        tags       = list(child.tags),
+        event_date = child.event_date or fallback_date,
+        data       = dict(child.data),
+    )
+
+
+def _event_input(event: ExtractedEvent, fallback_date: date) -> EventInput:
+    parent_date = event.event_date or fallback_date
+    return EventInput(
+        tags       = list(event.tags),
+        event_date = parent_date,
+        data       = dict(event.data),
+        children   = [_child_input(child, parent_date) for child in event.children],
+    )
 
 
 class PendingProcessor:
@@ -44,12 +68,20 @@ class PendingProcessor:
             await self.process_message(pending)
 
     async def process_message(self, pending: PendingMessage) -> None:
-        reference_date   = local_reference_date(pending.sent_at, pending.timezone)
+        reference_datetime = local_reference_datetime(pending.sent_at, pending.timezone)
+        reference_date     = reference_datetime.date()
+        async with self._session_factory() as session:
+            known_tags = await distinct_tags_since(
+                session,
+                user_id = pending.user_id,
+                since   = months_before(reference_date, TAG_SUGGESTION_MONTHS),
+            )
         extraction_input = ExtractionInput(
-            text           = pending.body,
-            reference_date = reference_date,
-            timezone       = pending.timezone,
-            locale         = pending.locale,
+            text               = pending.body,
+            reference_datetime = reference_datetime,
+            timezone           = pending.timezone,
+            known_tags         = known_tags[:TAG_SUGGESTION_LIMIT],
+            locale             = pending.locale,
         )
         result           = None
         failure: ExtractionError | None = None
@@ -86,44 +118,24 @@ class PendingProcessor:
             )
             return
 
-        if isinstance(result, NoEvent):
-            event_type = None
-            event_date = None
-            data: dict[str, object] = {}
-        else:
-            event_type = result.event_type
-            exact_date = deterministic_event_date(pending.body, reference_date)
-            event_date = exact_date or result.event_date or reference_date
-            data       = normalize_event_data(
-                result.event_type,
-                pending.body,
-                data_as_json(result.data),
-            )
-
+        events = [_event_input(event, reference_date) for event in result.events]
         async with self._session_factory() as session:
             applied = await apply_extraction_result(
                 session,
                 chat_id             = pending.chat_id,
                 telegram_message_id = pending.telegram_message_id,
                 generation          = pending.generation,
-                event_type          = event_type,
-                event_date          = event_date,
-                data                = data,
+                events              = events,
             )
             if not applied:
                 await session.rollback()
                 return
             await session.commit()
 
-        if event_type is None:
+        if not events:
             text = no_event_text(pending.locale)
         else:
-            text = confirmation_text(
-                event_type,
-                data,
-                pending.generation,
-                locale = pending.locale,
-            )
+            text = confirmation_text(events, pending.generation, locale=pending.locale)
         await self._replies.send_and_record(
             chat_id = pending.chat_id,
             user_id = pending.user_id,

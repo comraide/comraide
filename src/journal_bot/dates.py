@@ -1,11 +1,6 @@
-import re
-from datetime import UTC, date, datetime, timedelta
+import calendar
+from datetime import UTC, date, datetime
 from zoneinfo import ZoneInfo
-
-_ISO_DATE_RE  = re.compile(r"(?<!\d)(\d{4}-\d{2}-\d{2})(?!\d)")
-_YESTERDAY_RE = re.compile(r"\b(?:yesterday|вчера)\b", re.IGNORECASE)
-_TODAY_RE     = re.compile(r"\b(?:today|сегодня)\b", re.IGNORECASE)
-_TOMORROW_RE  = re.compile(r"\b(?:tomorrow|завтра)\b", re.IGNORECASE)
 
 
 def ensure_aware_utc(value: datetime) -> datetime:
@@ -14,22 +9,13 @@ def ensure_aware_utc(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
-def local_reference_date(sent_at: datetime, timezone: str) -> date:
-    return ensure_aware_utc(sent_at).astimezone(ZoneInfo(timezone)).date()
+def local_reference_datetime(sent_at: datetime, timezone: str) -> datetime:
+    return ensure_aware_utc(sent_at).astimezone(ZoneInfo(timezone))
 
 
-def deterministic_event_date(text: str, reference_date: date) -> date | None:
-    """Extract dates only for exact forms supported deterministically."""
-    explicit = _ISO_DATE_RE.search(text)
-    if explicit is not None:
-        try:
-            return date.fromisoformat(explicit.group(1))
-        except ValueError:
-            return None
-    if _YESTERDAY_RE.search(text):
-        return reference_date - timedelta(days=1)
-    if _TODAY_RE.search(text):
-        return reference_date
-    if _TOMORROW_RE.search(text):
-        return reference_date + timedelta(days=1)
-    return None
+def months_before(day: date, months: int) -> date:
+    index  = day.year * 12 + (day.month - 1) - months
+    year   = index // 12
+    month  = index % 12 + 1
+    last   = calendar.monthrange(year, month)[1]
+    return date(year, month, min(day.day, last))

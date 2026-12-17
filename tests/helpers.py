@@ -17,18 +17,43 @@ type ExtractorAction = (
 )
 
 
+def child_payload(
+    tags:       list[str],
+    data:       dict[str, object] | None = None,
+    event_date: str | None               = None,
+) -> dict[str, object]:
+    return {"tags": tags, "event_date": event_date, "data": data or {}}
+
+
+def root_payload(
+    tags:       list[str],
+    data:       dict[str, object] | None = None,
+    event_date: str | None               = None,
+    children:   list[dict[str, object]] | None = None,
+) -> dict[str, object]:
+    return {
+        "tags": tags,
+        "event_date": event_date,
+        "data": data or {},
+        "children": children or [],
+    }
+
+
+def events_result(*roots: dict[str, object]) -> ExtractionResult:
+    return validate_extraction_payload({"events": list(roots)})
+
+
 def event_result(
-    event_type: str,
-    data:       dict[str, object],
-    event_date: str | None        = None,
+    tags:       list[str],
+    data:       dict[str, object] | None = None,
+    event_date: str | None               = None,
+    children:   list[dict[str, object]] | None = None,
 ) -> ExtractionResult:
-    return validate_extraction_payload(
-        {"event_type": event_type, "event_date": event_date, "data": data}
-    )
+    return events_result(root_payload(tags, data, event_date, children))
 
 
 def no_event_result() -> ExtractionResult:
-    return validate_extraction_payload({"event_type": None, "event_date": None, "data": {}})
+    return validate_extraction_payload({"events": []})
 
 
 class ScriptedExtractor:

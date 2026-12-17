@@ -81,11 +81,12 @@ async def polling_loop(
                 request_timeout = polling_timeout_seconds + 10,
             )
         except TelegramRetryAfter as exc:
-            logger.warning("telegram polling rate limited")
+            logger.warning("telegram polling rate limited for %s seconds", exc.retry_after)
             await asyncio.sleep(max(float(exc.retry_after), error_backoff_seconds))
             continue
-        except (TelegramNetworkError, TelegramServerError, TimeoutError):
-            logger.warning("telegram polling request failed")
+        except (TelegramNetworkError, TelegramServerError, TimeoutError) as exc:
+            # Transient and retried: concise entry without a traceback.
+            logger.warning("telegram polling request failed: %s: %s", type(exc).__name__, exc)
             await asyncio.sleep(error_backoff_seconds)
             continue
 
@@ -95,8 +96,13 @@ async def polling_loop(
                 await application.handle_update(update)
             except SQLAlchemyError:
                 # Do not advance the offset: intake for this update is retryable.
+                # exc_info and structured extra are consumed by terminal output now
+                # and by a future error-monitoring integration without call-site changes.
                 database_failed = True
-                logger.error("database failure while processing an update")
+                logger.exception(
+                    "database failure while processing an update",
+                    extra = {"update_id": update.update_id},
+                )
                 break
             offset = update.update_id + 1
         if database_failed:

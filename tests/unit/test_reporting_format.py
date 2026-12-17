@@ -1,85 +1,132 @@
+from datetime import date
 from decimal import Decimal
 
-from journal_bot.formatting import confirmation_text, no_event_text, summarize_event
-from journal_bot.reporting import StatsSummary, format_distance, format_duration, format_stats
+from journal_bot.formatting import confirmation_text, summarize_data
+from journal_bot.persistence import EventChildInput, EventInput
+from journal_bot.reporting import KeySum, ListedEvent, StatsSummary, format_list, format_stats
+from tests.helpers import utc_datetime
 
 
-def test_activity_confirmation_includes_recognized_facts() -> None:
-    text = confirmation_text(
-        "activity",
-        {"kind": "running", "distance_m": 5000, "duration_s": 1620},
-        generation=1,
-        locale     = "en",
+def make_stats(count: int, sums: list[KeySum]) -> StatsSummary:
+    return StatsSummary(count=count, sums=sums)
+
+
+def test_stats_with_no_records() -> None:
+    assert format_stats(make_stats(0, []), locale="en") == "No records"
+    assert format_stats(make_stats(0, []), locale="ru") == "Нет записей"
+
+
+def test_stats_generic_numeric_sums_with_coverage() -> None:
+    summary = make_stats(
+        3,
+        [
+            KeySum(key="distance_km", total=Decimal("15"), count=2),
+            KeySum(key="duration_min", total=Decimal("81.5"), count=3),
+        ],
     )
-    assert text == "Saved: run | 5 km | 27 min"
-    updated = confirmation_text(
-        "activity",
-        {"kind": "running"},
-        generation = 2,
-        locale     = "en",
+    lines = format_stats(summary, locale="en").split("\n")
+    assert lines[0] == "Records: 3"
+    assert lines[1] == "distance_km: 15; data available for 2 of 3 records"
+    assert lines[2] == "duration_min: 81.5; data available for 3 of 3 records"
+
+
+def test_stats_uses_locale_decimal_format() -> None:
+    summary = make_stats(1, [KeySum(key="distance_km", total=Decimal("6.5"), count=1)])
+    lines   = format_stats(summary, locale="ru").split("\n")
+    assert lines[0] == "Запись: 1"
+    assert "6,5" in lines[1]
+
+
+def test_summarize_data_renders_scalars_and_list_sizes() -> None:
+    summary = summarize_data(
+        {
+            "distance_km": 5,
+            "title": "Dune",
+            "sets": [1, 2, 3],
+            "nested": {"ignored": True},
+        },
+        locale = "en",
     )
-    assert updated.startswith("Updated:")
+    assert "distance_km=5" in summary
+    assert "title=Dune" in summary
+    assert "sets[3]" in summary
+    assert "nested" not in summary
 
 
-def test_food_zero_calories_is_rendered() -> None:
-    assert "0 kcal" in summarize_event("food", {"calories_kcal": 0}, locale="en")
+def test_summarize_data_caps_pairs() -> None:
+    data    = {f"key{i}": i for i in range(10)}
+    summary = summarize_data(data, locale="en")
+    assert summary.count("key") == 6
 
 
-def test_stats_formatting_for_food_coverage() -> None:
-    summary  = StatsSummary(
-        count               = 2,
-        distance_m_total    = Decimal(0),
-        distance_m_count    = 0,
-        duration_s_total    = Decimal(0),
-        duration_s_count    = 0,
-        calories_kcal_total = Decimal(540),
-        calories_kcal_count = 1,
-        workout_start_count = 0,
+def make_input(
+    tags:     list[str],
+    data:     dict[str, object] | None = None,
+    children: list[EventChildInput] | None = None,
+) -> EventInput:
+    return EventInput(
+        tags       = tags,
+        event_date = date(2026, 1, 1),
+        data       = data or {},
+        children   = children or [],
     )
-    rendered = format_stats("food", summary, locale="en")
-    assert "Records: 2" in rendered
-    assert "540 kcal; data available for 1 of 2 records" in rendered
 
 
-def test_empty_stats_and_workout_start_count() -> None:
-    empty = StatsSummary(0, Decimal(0), 0, Decimal(0), 0, Decimal(0), 0, 0)
-    assert format_stats("activity", empty, locale="en") == "No records"
-    workout = StatsSummary(3, Decimal(0), 0, Decimal(0), 0, Decimal(0), 0, 2)
-    assert "Workout starts: 2" in format_stats("workout", workout, locale="en")
+def test_confirmation_tree_format_for_hierarchy() -> None:
+    events = [
+        make_input(
+            ["workout"],
+            children = [
+                EventChildInput(
+                    tags       = ["workout", "squats"],
+                    event_date = date(2026, 1, 1),
+                    data       = {"exercise": "squats", "reps": 8},
+                ),
+                EventChildInput(
+                    tags       = ["bench-press"],
+                    event_date = date(2026, 1, 1),
+                    data       = {"exercise": "bench press"},
+                ),
+            ],
+        )
+    ]
+    lines = confirmation_text(events, 1, locale="en").split("\n")
+    assert lines[0] == "Saved: workout"
+    assert lines[1] == "- workout, squats | exercise=squats, reps=8"
+    assert lines[2] == "- bench-press | exercise=bench press"
 
 
-def test_metric_formatting() -> None:
-    assert format_distance(Decimal(6000), locale="en") == "6 km"
-    assert format_distance(Decimal(6500), locale="en") == "6.5 km"
-    assert format_distance(Decimal(800), locale="en") == "800 m"
-    assert format_duration(Decimal(1620), locale="en") == "27 min"
-    assert format_duration(Decimal(3600), locale="en") == "1 h"
-    assert no_event_text("en").startswith("Saved without an event")
+def test_confirmation_updated_prefix_and_russian() -> None:
+    events = [make_input(["running"], data={"distance_km": 5})]
+    assert confirmation_text(events, 2, locale="en").startswith("Updated: running")
+    russian = confirmation_text(events, 1, locale="ru")
+    assert russian.startswith("Сохранено: running")
+    assert "distance_km=5" in russian
 
 
-def test_russian_confirmation_and_metric_formatting() -> None:
-    text = confirmation_text(
-        "activity",
-        {"kind": "running", "distance_m": 5000, "duration_s": 1620},
-        generation = 1,
-        locale     = "ru",
-    )
-    assert text == "Сохранено: бег | 5 км | 27 мин"  # noqa: RUF001
-    assert format_distance(Decimal(6500), locale="ru") == "6,5 км"
-    assert format_duration(Decimal(3600), locale="ru") == "1 ч"
+def test_confirmation_caps_child_lines() -> None:
+    children = [
+        EventChildInput(tags=["c"], event_date=date(2026, 1, 1), data={}) for _ in range(10)
+    ]
+    text   = confirmation_text([make_input(["p"], children=children)], 1, locale="en")
+    lines  = text.split("\n")
+    assert len([line for line in lines if line.startswith("- c")]) == 8
+    assert "and 2 more child events" in text
 
 
-def test_russian_stats_formatting_uses_localized_labels_and_plural_coverage() -> None:
-    summary  = StatsSummary(
-        count               = 2,
-        distance_m_total    = Decimal(0),
-        distance_m_count    = 0,
-        duration_s_total    = Decimal(0),
-        duration_s_count    = 0,
-        calories_kcal_total = Decimal(540),
-        calories_kcal_count = 1,
-        workout_start_count = 0,
-    )
-    rendered = format_stats("food", summary, locale="ru")
-    assert "Записи: 2" in rendered
-    assert "Калории: 540 ккал; данные доступны для 1 из 2 записей" in rendered
+def test_format_list_renders_and_truncates() -> None:
+    events = [
+        ListedEvent(
+            event_date          = date(2026, 1, 2),
+            sent_at             = utc_datetime(2026, 1, 2),
+            telegram_message_id = 5,
+            body                = "Ran 5 km",
+        )
+    ]
+    rendered = format_list(events, 1, max_chars=3500, locale="en")
+    assert "2026-01-02 - Ran 5 km" in rendered
+    assert rendered.startswith("Found record: 1")
+
+
+def test_format_list_empty() -> None:
+    assert format_list([], 0, max_chars=100, locale="en") == "No records"

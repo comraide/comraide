@@ -85,12 +85,12 @@ def test_localized_simple_and_plural_messages() -> None:
 def test_extraction_prompts_are_externalized_per_locale() -> None:
     english_prompt = catalog_text("en", "llm.extraction.system")
     russian_prompt = catalog_text("ru", "llm.extraction.system")
-    assert english_prompt.startswith("You extract one personal journal event")
-    assert russian_prompt.startswith("Вы извлекаете одно событие личного дневника")
-    assert "Input text:" in english_prompt
+    assert english_prompt.startswith("You extract personal journal events")
+    assert russian_prompt.startswith("Вы извлекаете события личного дневника")
+    assert "Input:" in english_prompt
     assert "Входной текст:" in russian_prompt
-    assert '"event_type"' in english_prompt
-    assert '"event_type"' in russian_prompt
+    assert '"events"' in english_prompt
+    assert '"events"' in russian_prompt
 
 
 def test_missing_russian_translation_falls_back_to_english(
