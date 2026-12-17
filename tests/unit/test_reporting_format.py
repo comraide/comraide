@@ -32,7 +32,7 @@ def test_stats_generic_numeric_sums_with_coverage() -> None:
 
 def test_stats_uses_locale_decimal_format() -> None:
     summary = make_stats(1, [KeySum(key="distance_km", total=Decimal("6.5"), count=1)])
-    lines   = format_stats(summary, locale="ru").split("\n")
+    lines = format_stats(summary, locale="ru").split("\n")
     assert lines[0] == "Запись: 1"
     assert "6,5" in lines[1]
 
@@ -45,7 +45,7 @@ def test_summarize_data_renders_scalars_and_list_sizes() -> None:
             "sets": [1, 2, 3],
             "nested": {"ignored": True},
         },
-        locale = "en",
+        locale="en",
     )
     assert "distance_km=5" in summary
     assert "title=Dune" in summary
@@ -54,21 +54,21 @@ def test_summarize_data_renders_scalars_and_list_sizes() -> None:
 
 
 def test_summarize_data_caps_pairs() -> None:
-    data    = {f"key{i}": i for i in range(10)}
+    data = {f"key{i}": i for i in range(10)}
     summary = summarize_data(data, locale="en")
     assert summary.count("key") == 6
 
 
 def make_input(
-    tags:     list[str],
-    data:     dict[str, object] | None = None,
+    tags: list[str],
+    data: dict[str, object] | None = None,
     children: list[EventChildInput] | None = None,
 ) -> EventInput:
     return EventInput(
-        tags       = tags,
-        event_date = date(2026, 1, 1),
-        data       = data or {},
-        children   = children or [],
+        tags=tags,
+        event_date=date(2026, 1, 1),
+        data=data or {},
+        children=children or [],
     )
 
 
@@ -76,16 +76,16 @@ def test_confirmation_tree_format_for_hierarchy() -> None:
     events = [
         make_input(
             ["workout"],
-            children = [
+            children=[
                 EventChildInput(
-                    tags       = ["workout", "squats"],
-                    event_date = date(2026, 1, 1),
-                    data       = {"exercise": "squats", "reps": 8},
+                    tags=["workout", "squats"],
+                    event_date=date(2026, 1, 1),
+                    data={"exercise": "squats", "reps": 8},
                 ),
                 EventChildInput(
-                    tags       = ["bench-press"],
-                    event_date = date(2026, 1, 1),
-                    data       = {"exercise": "bench press"},
+                    tags=["bench-press"],
+                    event_date=date(2026, 1, 1),
+                    data={"exercise": "bench press"},
                 ),
             ],
         )
@@ -108,8 +108,8 @@ def test_confirmation_caps_child_lines() -> None:
     children = [
         EventChildInput(tags=["c"], event_date=date(2026, 1, 1), data={}) for _ in range(10)
     ]
-    text   = confirmation_text([make_input(["p"], children=children)], 1, locale="en")
-    lines  = text.split("\n")
+    text = confirmation_text([make_input(["p"], children=children)], 1, locale="en")
+    lines = text.split("\n")
     assert len([line for line in lines if line.startswith("- c")]) == 8
     assert "and 2 more child events" in text
 
@@ -117,10 +117,10 @@ def test_confirmation_caps_child_lines() -> None:
 def test_format_list_renders_and_truncates() -> None:
     events = [
         ListedEvent(
-            event_date          = date(2026, 1, 2),
-            sent_at             = utc_datetime(2026, 1, 2),
-            telegram_message_id = 5,
-            body                = "Ran 5 km",
+            event_date=date(2026, 1, 2),
+            sent_at=utc_datetime(2026, 1, 2),
+            telegram_message_id=5,
+            body="Ran 5 km",
         )
     ]
     rendered = format_list(events, 1, max_chars=3500, locale="en")

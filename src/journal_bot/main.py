@@ -36,49 +36,49 @@ def configure_logging(level: str) -> None:
 
 def build_application(
     *,
-    settings:        Settings,
+    settings: Settings,
     session_factory: async_sessionmaker[AsyncSession],
-    sender:          TelegramSender,
-    extractor:       EventExtractor,
+    sender: TelegramSender,
+    extractor: EventExtractor,
 ) -> JournalApplication:
-    replies   = ReplyService(
-        sender          = sender,
-        session_factory = session_factory,
-        timezone        = settings.timezone,
+    replies = ReplyService(
+        sender=sender,
+        session_factory=session_factory,
+        timezone=settings.timezone,
     )
     processor = PendingProcessor(
-        session_factory = session_factory,
-        extractor       = extractor,
-        replies         = replies,
-        max_retries     = settings.extraction_max_retries,
-        backoff_seconds = settings.extraction_backoff_seconds,
+        session_factory=session_factory,
+        extractor=extractor,
+        replies=replies,
+        max_retries=settings.extraction_max_retries,
+        backoff_seconds=settings.extraction_backoff_seconds,
     )
     return JournalApplication(
-        session_factory  = session_factory,
-        allowed_user_ids = settings.allowed_user_ids,
-        timezone         = settings.timezone,
-        processor        = processor,
-        replies          = replies,
-        max_reply_chars  = settings.max_reply_chars,
+        session_factory=session_factory,
+        allowed_user_ids=settings.allowed_user_ids,
+        timezone=settings.timezone,
+        processor=processor,
+        replies=replies,
+        max_reply_chars=settings.max_reply_chars,
     )
 
 
 async def polling_loop(
     *,
-    bot:                     Bot,
-    application:             JournalApplication,
+    bot: Bot,
+    application: JournalApplication,
     polling_timeout_seconds: int,
-    error_backoff_seconds:   float,
+    error_backoff_seconds: float,
 ) -> None:
     offset: int | None = None
     await application.recover_pending()
     while True:
         try:
             updates = await bot.get_updates(
-                offset          = offset,
-                timeout         = polling_timeout_seconds,
-                allowed_updates = ["message", "edited_message"],
-                request_timeout = polling_timeout_seconds + 10,
+                offset=offset,
+                timeout=polling_timeout_seconds,
+                allowed_updates=["message", "edited_message", "callback_query"],
+                request_timeout=polling_timeout_seconds + 10,
             )
         except TelegramRetryAfter as exc:
             logger.warning("telegram polling rate limited for %s seconds", exc.retry_after)
@@ -101,7 +101,7 @@ async def polling_loop(
                 database_failed = True
                 logger.exception(
                     "database failure while processing an update",
-                    extra = {"update_id": update.update_id},
+                    extra={"update_id": update.update_id},
                 )
                 break
             offset = update.update_id + 1
@@ -110,22 +110,22 @@ async def polling_loop(
 
 
 async def run_bot(settings: Settings) -> None:
-    engine          = create_engine_for_url(settings.database_url)
+    engine = create_engine_for_url(settings.database_url)
     session_factory = create_session_factory(engine)
-    bot             = Bot(token=settings.telegram_bot_token)
-    extractor       = OpenAIEventExtractor(
-        base_url          = settings.openai_base_url,
-        api_key           = settings.openai_api_key,
-        model             = settings.openai_model,
-        timeout_seconds   = settings.openai_timeout_seconds,
-        max_output_tokens = settings.openai_max_output_tokens,
-        structured_output = settings.openai_structured_output,
+    bot = Bot(token=settings.telegram_bot_token)
+    extractor = OpenAIEventExtractor(
+        base_url=settings.openai_base_url,
+        api_key=settings.openai_api_key,
+        model=settings.openai_model,
+        timeout_seconds=settings.openai_timeout_seconds,
+        max_output_tokens=settings.openai_max_output_tokens,
+        structured_output=settings.openai_structured_output,
     )
-    application     = build_application(
-        settings        = settings,
-        session_factory = session_factory,
-        sender          = AiogramTelegramSender(bot),
-        extractor       = extractor,
+    application = build_application(
+        settings=settings,
+        session_factory=session_factory,
+        sender=AiogramTelegramSender(bot),
+        extractor=extractor,
     )
     try:
         try:
@@ -133,10 +133,10 @@ async def run_bot(settings: Settings) -> None:
         except TelegramAPIError:
             raise RuntimeError("telegram webhook cleanup failed") from None
         await polling_loop(
-            bot                     = bot,
-            application             = application,
-            polling_timeout_seconds = settings.polling_timeout_seconds,
-            error_backoff_seconds   = settings.polling_error_backoff_seconds,
+            bot=bot,
+            application=application,
+            polling_timeout_seconds=settings.polling_timeout_seconds,
+            error_backoff_seconds=settings.polling_error_backoff_seconds,
         )
     finally:
         await extractor.aclose()

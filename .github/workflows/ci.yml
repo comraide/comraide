@@ -72,3 +72,25 @@ jobs:
           docker compose config --quiet
       - name: Build application container
         run: docker build --tag journal-bot-ci .
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frozen npm dependencies
+        working-directory: frontend
+        run: npm ci --ignore-scripts
+      - name: Audit npm dependencies
+        working-directory: frontend
+        run: npm audit --audit-level=high
+      - name: Typecheck, test and build
+        working-directory: frontend
+        run: |
+          npm run typecheck
+          npm test
+          npm run build

@@ -5,8 +5,8 @@ from journal_bot.i18n import catalog_plural, catalog_text
 from journal_bot.number_format import decimal_text
 from journal_bot.persistence import EventInput
 
-MAX_PAIR_PARTS      = 6
-MAX_CHILD_LINES     = 8
+MAX_PAIR_PARTS = 6
+MAX_CHILD_LINES = 8
 
 
 def _scalar_text(value: object, *, locale: str) -> str | None:
@@ -33,7 +33,7 @@ def summarize_data(data: Mapping[str, object], *, locale: str) -> str:
 
 
 def _event_line(tags: list[str], data: Mapping[str, object], *, locale: str) -> str:
-    line    = ", ".join(tags)
+    line = ", ".join(tags)
     summary = summarize_data(data, locale=locale)
     if summary:
         line += " | " + summary
@@ -41,12 +41,12 @@ def _event_line(tags: list[str], data: Mapping[str, object], *, locale: str) -> 
 
 
 def confirmation_text(
-    events:     list[EventInput],
+    events: list[EventInput],
     generation: int,
     *,
-    locale:     str,
+    locale: str,
 ) -> str:
-    key   = "confirmation.updated" if generation > 1 else "confirmation.saved"
+    key = "confirmation.updated" if generation > 1 else "confirmation.saved"
     lines: list[str] = []
     for index, event in enumerate(events):
         template = key if index == 0 else "confirmation.next_event"
@@ -54,7 +54,7 @@ def confirmation_text(
             catalog_text(
                 locale,
                 template,
-                summary = _event_line(event.tags, event.data, locale=locale),
+                summary=_event_line(event.tags, event.data, locale=locale),
             )
         )
         for child in event.children[:MAX_CHILD_LINES]:

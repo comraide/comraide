@@ -1,0 +1,306 @@
+from datetime import UTC, date, datetime
+
+import pytest
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.sql.expression import select
+from starlette.testclient import TestClient
+
+import journal_bot.create_admin as cli
+from journal_bot.admin_security import hash_password
+from journal_bot.persistence import AdminRow, EventRow, MessageRow, UserRow
+from journal_bot.web.app import create_app
+
+ADMIN_EMAIL = "admin@example.com"
+ADMIN_PASSWORD = "correct-horse-battery"
+
+
+@pytest.fixture
+def client(
+    session_factory: async_sessionmaker[AsyncSession],
+    settings,
+) -> TestClient:
+    app = create_app(
+        settings=settings,
+        session_factory=session_factory,
+        session_secret="test-secret",
+    )
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+async def seed_admin(
+    session_factory: async_sessionmaker[AsyncSession],
+    email: str = ADMIN_EMAIL,
+    password: str = ADMIN_PASSWORD,
+) -> int:
+    async with session_factory() as session:
+        admin = AdminRow(email=email, password_hash=hash_password(password))
+        session.add(admin)
+        await session.commit()
+        await session.refresh(admin)
+        return admin.id
+
+
+def login(client: TestClient, email: str = ADMIN_EMAIL, password: str = ADMIN_PASSWORD) -> None:
+    response = client.post("/api/auth/login", json={"email": email, "password": password})
+    assert response.status_code == 200, response.text
+
+
+async def seed_user_with_messages(
+    session_factory: async_sessionmaker[AsyncSession],
+    user_id: int = 42,
+    message_count: int = 0,
+    with_events: bool = False,
+) -> None:
+    async with session_factory() as session:
+        session.add(UserRow(telegram_user_id=user_id, language_code="en"))
+        await session.flush()
+        sent = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+        for index in range(1, message_count + 1):
+            session.add(
+                MessageRow(
+                    chat_id=user_id,
+                    telegram_message_id=index,
+                    user_id=user_id,
+                    direction="inbound",
+                    body=f"message number {index}",
+                    sent_at=sent.replace(minute=index % 60, hour=12 + index // 60),
+                    source_changed_at=sent,
+                    last_update_id=index,
+                    timezone="UTC",
+                    status="ready",
+                    generation=1,
+                )
+            )
+        await session.flush()
+        if with_events and message_count >= 1:
+            parent = EventRow(
+                chat_id=user_id,
+                telegram_message_id=1,
+                parent_id=None,
+                tags=["workout"],
+                event_date=date(2026, 1, 1),
+                data={},
+            )
+            session.add(parent)
+            await session.flush()
+            session.add(
+                EventRow(
+                    chat_id=user_id,
+                    telegram_message_id=1,
+                    parent_id=parent.id,
+                    tags=["workout", "squats"],
+                    event_date=date(2026, 1, 1),
+                    data={"exercise": "squats", "reps": 8},
+                )
+            )
+        await session.commit()
+
+
+async def test_login_logout_and_me_flow(client, session_factory) -> None:
+    await seed_admin(session_factory)
+
+    unauthenticated = client.get("/api/auth/me")
+    assert unauthenticated.status_code == 401
+
+    wrong = client.post(
+        "/api/auth/login", json={"email": ADMIN_EMAIL, "password": "wrong-password"}
+    )
+    assert wrong.status_code == 401
+
+    login(client)
+    me = client.get("/api/auth/me")
+    assert me.status_code == 200
+    assert me.json()["email"] == ADMIN_EMAIL
+    assert "id" in me.json()
+
+    logout = client.post("/api/auth/logout")
+    assert logout.status_code == 204
+    assert client.get("/api/auth/me").status_code == 401
+
+
+async def test_login_throttling_after_repeated_failures(client, session_factory) -> None:
+    await seed_admin(session_factory)
+    for _ in range(5):
+        response = client.post(
+            "/api/auth/login", json={"email": ADMIN_EMAIL, "password": "wrong-password"}
+        )
+        assert response.status_code == 401
+    blocked = client.post(
+        "/api/auth/login", json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD}
+    )
+    assert blocked.status_code == 429
+
+
+async def test_admin_crud_and_protections(client, session_factory) -> None:
+    first_id = await seed_admin(session_factory)
+    login(client)
+
+    created = client.post(
+        "/api/admins",
+        json={"email": "Second@Example.com", "password": "another-password-1"},
+    )
+    assert created.status_code == 201, created.text
+    second_id = created.json()["id"]
+    assert created.json()["email"] == "second@example.com"
+
+    duplicate = client.post(
+        "/api/admins",
+        json={"email": "second@example.com", "password": "another-password-1"},
+    )
+    assert duplicate.status_code == 409
+
+    short_password = client.post(
+        "/api/admins",
+        json={"email": "third@example.com", "password": "short"},
+    )
+    assert short_password.status_code == 422
+
+    listed = client.get("/api/admins")
+    assert listed.status_code == 200
+    emails = [entry["email"] for entry in listed.json()]
+    assert emails == [ADMIN_EMAIL, "second@example.com"]
+
+    self_delete = client.delete(f"/api/admins/{first_id}")
+    assert self_delete.status_code == 400
+
+    delete_second = client.delete(f"/api/admins/{second_id}")
+    assert delete_second.status_code == 204
+
+    last_admin_delete = client.delete(f"/api/admins/{first_id}")
+    assert last_admin_delete.status_code == 400
+
+    reset = client.post(f"/api/admins/{first_id}/password", json={"password": "brand-new-password"})
+    assert reset.status_code == 204
+    client.post("/api/auth/logout")
+    old_login = client.post(
+        "/api/auth/login", json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD}
+    )
+    assert old_login.status_code == 401
+    login(client, password="brand-new-password")
+
+    missing = client.delete("/api/admins/999")
+    assert missing.status_code == 404
+
+
+async def test_admin_endpoints_reject_unauthenticated(client, session_factory) -> None:
+    await seed_admin(session_factory)
+    assert client.get("/api/admins").status_code == 401
+    assert client.get("/api/telegram-users").status_code == 401
+    assert client.get("/api/telegram-users/42/messages").status_code == 401
+
+
+async def test_telegram_users_list_with_message_counts(client, session_factory) -> None:
+    await seed_admin(session_factory)
+    await seed_user_with_messages(session_factory, user_id=42, message_count=3)
+    await seed_user_with_messages(session_factory, user_id=43, message_count=0)
+    login(client)
+
+    response = client.get("/api/telegram-users")
+    assert response.status_code == 200
+    entries = response.json()
+    assert len(entries) == 2
+    first = next(entry for entry in entries if entry["telegram_user_id"] == 42)
+    second = next(entry for entry in entries if entry["telegram_user_id"] == 43)
+    assert first["message_count"] == 3
+    assert second["message_count"] == 0
+    assert first["language_code"] == "en"
+
+
+async def test_user_messages_paginated_in_historical_order(client, session_factory) -> None:
+    await seed_admin(session_factory)
+    await seed_user_with_messages(session_factory, user_id=42, message_count=45, with_events=True)
+    login(client)
+
+    first_page = client.get("/api/telegram-users/42/messages?page=1")
+    assert first_page.status_code == 200
+    payload = first_page.json()
+    assert payload["total"] == 45
+    assert payload["pages"] == 3
+    assert payload["per_page"] == 20
+    assert len(payload["items"]) == 20
+
+    bodies = [item["body"] for item in payload["items"]]
+    assert bodies[0] == "message number 1"
+    assert bodies[-1] == "message number 20"
+
+    first_message = payload["items"][0]
+    assert first_message["direction"] == "inbound"
+    assert len(first_message["events"]) == 2
+    parent = next(event for event in first_message["events"] if event["parent_id"] is None)
+    child = next(event for event in first_message["events"] if event["parent_id"] is not None)
+    assert parent["tags"] == ["workout"]
+    assert child["parent_id"] == parent["id"]
+    assert child["tags"] == ["workout", "squats"]
+    assert child["data"] == {"exercise": "squats", "reps": 8}
+    assert child["event_date"] == "2026-01-01"
+
+    last_page = client.get("/api/telegram-users/42/messages?page=3")
+    assert len(last_page.json()["items"]) == 5
+    assert last_page.json()["items"][-1]["body"] == "message number 45"
+
+    unknown = client.get("/api/telegram-users/999/messages")
+    assert unknown.status_code == 404
+
+
+async def test_static_spa_serving_and_api_404(session_factory, settings, tmp_path) -> None:
+    assets = tmp_path / "assets"
+    assets.mkdir()
+    (tmp_path / "index.html").write_text("<html><body>spa-root</body></html>")
+    (assets / "app.js").write_text("console.log(1)")
+    app = create_app(
+        settings=settings,
+        session_factory=session_factory,
+        session_secret="test-secret",
+        static_dir=tmp_path,
+    )
+    with TestClient(app) as static_client:
+        root = static_client.get("/")
+        assert root.status_code == 200
+        assert "spa-root" in root.text
+
+        deep_link = static_client.get("/users/42")
+        assert deep_link.status_code == 200
+        assert "spa-root" in deep_link.text
+
+        asset = static_client.get("/assets/app.js")
+        assert asset.status_code == 200
+        assert "console.log" in asset.text
+
+        unknown_api = static_client.get("/api/nonexistent")
+        assert unknown_api.status_code == 404
+        assert unknown_api.headers["content-type"].startswith("application/json")
+
+        traversal = static_client.get("/../../etc/passwd")
+        assert traversal.status_code in {200, 404}
+        assert "root:" not in traversal.text
+
+
+async def test_create_admin_account_persists_and_rejects_duplicates(
+    session_factory,
+) -> None:
+    admin_id = await cli.create_admin_account(
+        "cli@example.com", "long-enough-password", session_factory=session_factory
+    )
+    assert admin_id > 0
+    async with session_factory() as session:
+        rows = await session.execute(select(AdminRow).where(AdminRow.email == "cli@example.com"))
+        admin = rows.scalar_one()
+        assert admin.password_hash != "long-enough-password"
+        assert admin.password_hash.startswith("$argon2")
+
+    with pytest.raises(IntegrityError):
+        await cli.create_admin_account(
+            "cli@example.com", "long-enough-password", session_factory=session_factory
+        )
+
+
+def test_create_admin_cli_input_validation(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "sys.argv", ["create_admin", "invalid-email", "--password", "long-enough-password"]
+    )
+    assert cli.main() == 2
+
+    monkeypatch.setattr("sys.argv", ["create_admin", "valid@example.com", "--password", "short"])
+    assert cli.main() == 2

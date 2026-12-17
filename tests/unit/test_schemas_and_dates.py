@@ -25,9 +25,10 @@ def valid_root(**overrides: object) -> dict[str, object]:
 def test_hierarchical_workout_tree_validates() -> None:
     result = validate_extraction_payload(
         {
+            "language": "en",
             "events": [
                 valid_root(
-                    children = [
+                    children=[
                         {
                             "tags": ["workout", "squats"],
                             "event_date": "2026-12-17",
@@ -43,7 +44,7 @@ def test_hierarchical_workout_tree_validates() -> None:
                         },
                     ]
                 )
-            ]
+            ],
         }
     )
     assert len(result.events) == 1
@@ -53,13 +54,16 @@ def test_hierarchical_workout_tree_validates() -> None:
 
 
 def test_empty_events_is_the_no_event_variant() -> None:
-    result = validate_extraction_payload({"events": []})
+    result = validate_extraction_payload({"language": "en", "events": []})
     assert result.events == []
 
 
 def test_multiple_root_events_validate() -> None:
     result = validate_extraction_payload(
-        {"events": [valid_root(), valid_root(tags=["food"], data={"calories_kcal": 0})]}
+        {
+            "language": "en",
+            "events": [valid_root(), valid_root(tags=["food"], data={"calories_kcal": 0})],
+        }
     )
     assert len(result.events) == 2
     assert result.events[1].data["calories_kcal"] == 0
@@ -79,24 +83,28 @@ def test_multiple_root_events_validate() -> None:
 )
 def test_invalid_tags_are_rejected(tags: list[str]) -> None:
     with pytest.raises(ExtractionValidationError):
-        validate_extraction_payload({"events": [valid_root(tags=tags)]})
+        validate_extraction_payload({"language": "en", "events": [valid_root(tags=tags)]})
 
 
 def test_too_many_tags_rejected() -> None:
     with pytest.raises(ExtractionValidationError):
         validate_extraction_payload(
-            {"events": [valid_root(tags=["a", "b", "c", "d", "e", "f"])]}
+            {"language": "en", "events": [valid_root(tags=["a", "b", "c", "d", "e", "f"])]}
         )
     assert MAX_TAGS_PER_EVENT == 5
 
 
 def test_duplicate_tags_are_deduplicated() -> None:
-    result = validate_extraction_payload({"events": [valid_root(tags=["run", "run", "run"])]})
+    result = validate_extraction_payload(
+        {"language": "en", "events": [valid_root(tags=["run", "run", "run"])]}
+    )
     assert result.events[0].tags == ["run"]
 
 
 def test_unicode_tags_are_accepted() -> None:
-    result = validate_extraction_payload({"events": [valid_root(tags=["прогулка", "чтение"])]})
+    result = validate_extraction_payload(
+        {"language": "en", "events": [valid_root(tags=["прогулка", "чтение"])]}
+    )
     assert result.events[0].tags == ["прогулка", "чтение"]
 
 
@@ -113,11 +121,13 @@ def test_unicode_tags_are_accepted() -> None:
 )
 def test_invalid_data_objects_are_rejected(data: dict[str, object]) -> None:
     with pytest.raises(ExtractionValidationError):
-        validate_extraction_payload({"events": [valid_root(data=data)]})
+        validate_extraction_payload({"language": "en", "events": [valid_root(data=data)]})
 
 
 def test_negative_numbers_are_allowed_for_temperature_like_values() -> None:
-    result = validate_extraction_payload({"events": [valid_root(data={"temperature_c": -5})]})
+    result = validate_extraction_payload(
+        {"language": "en", "events": [valid_root(data={"temperature_c": -5})]}
+    )
     assert result.events[0].data["temperature_c"] == -5
 
 
@@ -125,6 +135,7 @@ def test_children_cannot_have_children() -> None:
     with pytest.raises(ExtractionValidationError):
         validate_extraction_payload(
             {
+                "language": "en",
                 "events": [
                     valid_root(
                         children=[
@@ -136,7 +147,7 @@ def test_children_cannot_have_children() -> None:
                             }
                         ]
                     )
-                ]
+                ],
             }
         )
 
@@ -144,21 +155,25 @@ def test_children_cannot_have_children() -> None:
 def test_children_count_is_bounded() -> None:
     children = [{"tags": ["a"], "event_date": None, "data": {}}] * (MAX_CHILD_EVENTS + 1)
     with pytest.raises(ExtractionValidationError):
-        validate_extraction_payload({"events": [valid_root(children=children)]})
+        validate_extraction_payload({"language": "en", "events": [valid_root(children=children)]})
 
 
 def test_unknown_keys_are_rejected() -> None:
     with pytest.raises(ExtractionValidationError):
-        validate_extraction_payload({"events": [valid_root(extra=1)]})
+        validate_extraction_payload({"language": "en", "events": [valid_root(extra=1)]})
     with pytest.raises(ExtractionValidationError):
-        validate_extraction_payload({"events": [], "extra": 1})
+        validate_extraction_payload({"language": "en", "events": [], "extra": 1})
 
 
 def test_invalid_date_strings_are_rejected() -> None:
     with pytest.raises(ExtractionValidationError):
-        validate_extraction_payload({"events": [valid_root(event_date="not-a-date")]})
+        validate_extraction_payload(
+            {"language": "en", "events": [valid_root(event_date="not-a-date")]}
+        )
     with pytest.raises(ExtractionValidationError):
-        validate_extraction_payload({"events": [valid_root(event_date="2026-13-40")]})
+        validate_extraction_payload(
+            {"language": "en", "events": [valid_root(event_date="2026-13-40")]}
+        )
 
 
 def test_ensure_aware_utc_normalizes_naive_and_aware() -> None:
@@ -168,10 +183,10 @@ def test_ensure_aware_utc_normalizes_naive_and_aware() -> None:
 
 def test_local_reference_datetime_applies_timezone() -> None:
     moment = datetime(2026, 1, 1, 23, 30, tzinfo=UTC)
-    local  = local_reference_datetime(moment, "America/Argentina/Buenos_Aires")
+    local = local_reference_datetime(moment, "America/Argentina/Buenos_Aires")
     assert local.date() == date(2026, 1, 1)
     assert local.hour == 20
-    shift  = local_reference_datetime(datetime(2026, 1, 1, 1, 0, tzinfo=UTC), "Asia/Tokyo")
+    shift = local_reference_datetime(datetime(2026, 1, 1, 1, 0, tzinfo=UTC), "Asia/Tokyo")
     assert shift.date() == date(2026, 1, 1)
     assert shift.hour == 10
 

@@ -9,3 +9,8 @@ htmlcov/
 .tools/
 __pycache__/
 *.py[cod]
+
+# frontend
+frontend/node_modules/
+frontend/dist/
+src/journal_bot/web/static/

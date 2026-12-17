@@ -31,11 +31,11 @@ llm_logger = logging.getLogger("journal_bot.llm")
 
 @dataclass(frozen=True, slots=True)
 class ExtractionInput:
-    text:               str
+    text: str
     reference_datetime: datetime
-    timezone:           str
-    known_tags:         list[str]
-    locale:             str
+    timezone: str
+    known_tags: list[str]
+    locale: str
 
 
 class EventExtractor(Protocol):
@@ -46,7 +46,7 @@ class EventExtractor(Protocol):
 class ExtractionError(Exception):
     def __init__(self, code: str, *, retryable: bool) -> None:
         super().__init__(code)
-        self.code      = code
+        self.code = code
         self.retryable = retryable
 
 
@@ -54,20 +54,20 @@ class OpenAIEventExtractor:
     def __init__(
         self,
         *,
-        base_url:          str,
-        api_key:           str,
-        model:             str,
-        timeout_seconds:   float,
+        base_url: str,
+        api_key: str,
+        model: str,
+        timeout_seconds: float,
         max_output_tokens: int,
         structured_output: bool,
     ) -> None:
-        self._client            = AsyncOpenAI(
-            base_url    = base_url,
-            api_key     = api_key,
-            timeout     = timeout_seconds,
-            max_retries = 0,
+        self._client = AsyncOpenAI(
+            base_url=base_url,
+            api_key=api_key,
+            timeout=timeout_seconds,
+            max_retries=0,
         )
-        self._model             = model
+        self._model = model
         self._max_output_tokens = max_output_tokens
         self._structured_output = structured_output
 
@@ -95,7 +95,7 @@ class OpenAIEventExtractor:
             response_format = cast(ResponseFormat, {"type": "json_object"})
         system_prompt = catalog_text(extraction_input.locale, "llm.extraction.system")
         llm_logger.debug(
-            "llm request model=%s locale=%s reference_datetime=%s text=\"%s\"",
+            'llm request model=%s locale=%s reference_datetime=%s text="%s"',
             self._model,
             extraction_input.locale,
             extraction_input.reference_datetime.isoformat(),
@@ -103,14 +103,14 @@ class OpenAIEventExtractor:
         )
         try:
             completion = await self._client.chat.completions.create(
-                model                 = self._model,
-                messages              = [
+                model=self._model,
+                messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
                 ],
-                response_format       = response_format,
-                max_completion_tokens = self._max_output_tokens,
-                temperature           = 0,
+                response_format=response_format,
+                max_completion_tokens=self._max_output_tokens,
+                temperature=0,
             )
         except (APITimeoutError, APIConnectionError, RateLimitError, InternalServerError) as exc:
             raise ExtractionError("model_transient_error", retryable=True) from exc

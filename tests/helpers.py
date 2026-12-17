@@ -2,14 +2,14 @@ import inspect
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
-from aiogram.types import Chat, Message, Update, User
+from aiogram.types import CallbackQuery, Chat, Message, Update, User
 
 from journal_bot.extraction import ExtractionError, ExtractionInput
 from journal_bot.extraction_schemas import ExtractionResult, validate_extraction_payload
 from journal_bot.telegram_io import SentMessageInfo, TelegramSendError
 
-USER_ID       = 42
-CHAT_ID       = 42
+USER_ID = 42
+CHAT_ID = 42
 TEST_TIMEZONE = "UTC"
 
 type ExtractorAction = (
@@ -18,18 +18,18 @@ type ExtractorAction = (
 
 
 def child_payload(
-    tags:       list[str],
-    data:       dict[str, object] | None = None,
-    event_date: str | None               = None,
+    tags: list[str],
+    data: dict[str, object] | None = None,
+    event_date: str | None = None,
 ) -> dict[str, object]:
     return {"tags": tags, "event_date": event_date, "data": data or {}}
 
 
 def root_payload(
-    tags:       list[str],
-    data:       dict[str, object] | None = None,
-    event_date: str | None               = None,
-    children:   list[dict[str, object]] | None = None,
+    tags: list[str],
+    data: dict[str, object] | None = None,
+    event_date: str | None = None,
+    children: list[dict[str, object]] | None = None,
 ) -> dict[str, object]:
     return {
         "tags": tags,
@@ -39,30 +39,31 @@ def root_payload(
     }
 
 
-def events_result(*roots: dict[str, object]) -> ExtractionResult:
-    return validate_extraction_payload({"events": list(roots)})
+def events_result(*roots: dict[str, object], language: str = "en") -> ExtractionResult:
+    return validate_extraction_payload({"language": language, "events": list(roots)})
 
 
 def event_result(
-    tags:       list[str],
-    data:       dict[str, object] | None = None,
-    event_date: str | None               = None,
-    children:   list[dict[str, object]] | None = None,
+    tags: list[str],
+    data: dict[str, object] | None = None,
+    event_date: str | None = None,
+    children: list[dict[str, object]] | None = None,
+    language: str = "en",
 ) -> ExtractionResult:
-    return events_result(root_payload(tags, data, event_date, children))
+    return events_result(root_payload(tags, data, event_date, children), language=language)
 
 
-def no_event_result() -> ExtractionResult:
-    return validate_extraction_payload({"events": []})
+def no_event_result(language: str = "en") -> ExtractionResult:
+    return validate_extraction_payload({"language": language, "events": []})
 
 
 class ScriptedExtractor:
     def __init__(self) -> None:
-        self.calls:   list[ExtractionInput]                   = []
+        self.calls: list[ExtractionInput] = []
         self._routes: list[tuple[str, list[ExtractorAction]]] = []
 
     def when(self, text_fragment: str, action: ExtractorAction | list[ExtractorAction]) -> None:
-        actions      = action if isinstance(action, list) else [action]
+        actions = action if isinstance(action, list) else [action]
         self._routes = [route for route in self._routes if route[0] != text_fragment]
         self._routes.append((text_fragment, list(actions)))
 
@@ -87,84 +88,107 @@ class ScriptedExtractor:
 
 class FakeSender:
     def __init__(self) -> None:
-        self.sent_texts:    list[str] = []
+        self.sent_texts: list[str] = []
         self.sent_chat_ids: list[int] = []
+        self.sent_keyboards: list[object] = []
+        self.callback_answers: list[str] = []
+        self.edits: list[tuple[int, str, object]] = []
         self.fail_next = False
-        self._next_id  = 10000
+        self._next_id = 10000
 
-    async def send_message(self, *, chat_id: int, text: str) -> SentMessageInfo:
+    async def send_message(
+        self,
+        *,
+        chat_id: int,
+        text: str,
+        keyboard: object = None,
+    ) -> SentMessageInfo:
         if self.fail_next:
             self.fail_next = False
             raise TelegramSendError("injected send failure")
         self.sent_texts.append(text)
         self.sent_chat_ids.append(chat_id)
+        self.sent_keyboards.append(keyboard)
         self._next_id += 1
         sent_at = datetime(2026, 1, 1, tzinfo=UTC) + timedelta(seconds=self._next_id)
         return SentMessageInfo(
-            telegram_message_id = self._next_id,
-            sent_at             = sent_at,
-            body                = text,
+            telegram_message_id=self._next_id,
+            sent_at=sent_at,
+            body=text,
         )
+
+    async def answer_callback_query(self, *, callback_query_id: str, text: str) -> None:
+        self.callback_answers.append(text)
+
+    async def edit_message_text(
+        self,
+        *,
+        chat_id: int,
+        message_id: int,
+        text: str,
+        keyboard: object = None,
+    ) -> None:
+        self.edits.append((message_id, text, keyboard))
 
 
 def make_telegram_message(
     *,
-    message_id:          int,
-    text:                str,
-    sent_at:             datetime,
-    user_id:             int             = USER_ID,
-    chat_id:             int             = CHAT_ID,
-    language_code:       str | None      = "en",
-    chat_type:           str             = "private",
-    edit_at:             datetime | None = None,
-    reply_to_message_id: int | None      = None,
+    message_id: int,
+    text: str,
+    sent_at: datetime,
+    user_id: int = USER_ID,
+    chat_id: int = CHAT_ID,
+    language_code: str | None = "en",
+    chat_type: str = "private",
+    edit_at: datetime | None = None,
+    reply_to_message_id: int | None = None,
 ) -> Message:
-    user     = User(id=user_id, is_bot=False, first_name="Test", language_code=language_code)
-    chat     = Chat(id=chat_id, type=chat_type)
+    user = User(id=user_id, is_bot=False, first_name="Test", language_code=language_code)
+    chat = Chat(id=chat_id, type=chat_type)
     reply_to = None
     if reply_to_message_id is not None:
         reply_to = Message(
-            message_id = reply_to_message_id,
-            date       = sent_at - timedelta(minutes=1),
-            chat       = chat,
-            from_user  = user,
-            text       = "target",
+            message_id=reply_to_message_id,
+            date=sent_at - timedelta(minutes=1),
+            chat=chat,
+            from_user=user,
+            text="target",
         )
     return Message(
-        message_id       = message_id,
-        date             = sent_at,
-        chat             = chat,
-        from_user        = user,
-        text             = text,
-        edit_date        = int(edit_at.timestamp()) if edit_at is not None else None,
-        reply_to_message = reply_to,
+        message_id=message_id,
+        date=sent_at,
+        chat=chat,
+        from_user=user,
+        text=text,
+        edit_date=int(edit_at.timestamp()) if edit_at is not None else None,
+        reply_to_message=reply_to,
     )
 
 
 def make_update(
     *,
-    update_id:           int,
-    message_id:          int,
-    text:                str,
-    sent_at:             datetime,
-    edited:              bool            = False,
-    edit_at:             datetime | None = None,
-    user_id:             int             = USER_ID,
-    chat_id:             int             = CHAT_ID,
-    language_code:       str | None      = "en",
-    chat_type:           str             = "private",
-    reply_to_message_id: int | None      = None,
+    update_id: int,
+    message_id: int,
+    text: str,
+    sent_at: datetime,
+    edited: bool = False,
+    edit_at: datetime | None = None,
+    user_id: int = USER_ID,
+    chat_id: int = CHAT_ID,
+    language_code: str | None = "en",
+    chat_type: str = "private",
+    reply_to_message_id: int | None = None,
 ) -> Update:
     message = make_telegram_message(
-        message_id          = message_id,
-        text                = text,
-        sent_at             = sent_at,
-        user_id             = user_id,
-        chat_id             = chat_id,
-        chat_type           = chat_type,
-        language_code       = language_code,
-        edit_at             = edit_at if edited else None,
-        reply_to_message_id = reply_to_message_id,
+        message_id=message_id,
+        text=text,
+        sent_at=sent_at,
+        user_id=user_id,
+        chat_id=chat_id,
+        chat_type=chat_type,
+        language_code=language_code,
+        edit_at=edit_at if edited else None,
+        reply_to_message_id=reply_to_message_id,
     )
     if edited:
         return Update(update_id=update_id, edited_message=message)
@@ -173,3 +197,32 @@ def make_update(
 
 def utc_datetime(year: int, month: int, day: int, hour: int = 12, minute: int = 0) -> datetime:
     return datetime(year, month, day, hour, minute, tzinfo=UTC)
+
+
+def make_callback_update(
+    *,
+    update_id: int,
+    data: str,
+    user_id: int = USER_ID,
+    chat_id: int = CHAT_ID,
+    message_id: int = 10001,
+    language_code: str | None = "en",
+    chat_type: str = "private",
+) -> Update:
+    user = User(id=user_id, is_bot=False, first_name="Test", language_code=language_code)
+    chat = Chat(id=chat_id, type=chat_type)
+    host = Message(
+        message_id=message_id,
+        date=datetime(2026, 1, 1, tzinfo=UTC),
+        chat=chat,
+        from_user=user,
+        text="Interface language",
+    )
+    query = CallbackQuery(
+        id=f"cb-{update_id}",
+        from_user=user,
+        chat_instance=str(chat_id),
+        message=host,
+        data=data,
+    )
+    return Update(update_id=update_id, callback_query=query)

@@ -36,5 +36,20 @@ services:
         condition: service_completed_successfully
     command: ["python", "-m", "journal_bot"]
 
+  web:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://journal:${POSTGRES_PASSWORD}@db:5432/journal
+      WEB_HOST: 0.0.0.0
+      WEB_PORT: "8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:8080:8000"
+    command: ["python", "-m", "journal_bot.web"]
+
 volumes:
   postgres_data:

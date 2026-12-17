@@ -3,7 +3,7 @@ SHELL := /bin/sh
 JOURNAL_TEST_DATABASE_URL ?= postgresql+psycopg://postgres@localhost:5432/journal_bot_test
 export JOURNAL_TEST_DATABASE_URL
 
-.PHONY: setup migrate test check security eval compose-config
+.PHONY: setup migrate test check security eval compose-config bot web dev-frontend dev
 
 setup:
 	uv python install 3.15
@@ -36,3 +36,15 @@ eval:
 
 compose-config:
 	docker compose config --quiet
+
+bot:
+	uv run python -m journal_bot
+
+web:
+	uv run python -m journal_bot.web
+
+dev-frontend:
+	cd frontend && npm run dev
+
+dev:
+	uv run python scripts/dev.py

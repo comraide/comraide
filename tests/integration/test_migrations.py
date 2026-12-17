@@ -13,7 +13,7 @@ from sqlalchemy.exc import IntegrityError
 
 from alembic import command
 
-ROOT                      = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_TEST_DATABASE_URL = "postgresql+psycopg://postgres@localhost:5432/journal_bot_test"
 
 
@@ -22,11 +22,11 @@ def _base_test_url() -> str:
 
 
 def _fresh_database() -> Iterator[tuple[str, URL]]:
-    base_url      = make_url(_base_test_url())
-    database      = f"journal_bot_migration_test_{uuid.uuid4().hex[:12]}"
-    admin_url     = base_url.set(database="postgres")
+    base_url = make_url(_base_test_url())
+    database = f"journal_bot_migration_test_{uuid.uuid4().hex[:12]}"
+    admin_url = base_url.set(database="postgres")
     migration_url = base_url.set(database=database)
-    admin_engine  = create_engine(admin_url, isolation_level="AUTOCOMMIT")
+    admin_engine = create_engine(admin_url, isolation_level="AUTOCOMMIT")
     with admin_engine.connect() as connection:
         connection.execute(text(f'CREATE DATABASE "{database}"'))
     try:
@@ -46,8 +46,7 @@ def _config(migration_url: str) -> Config:
 @pytest.fixture
 def fresh_database() -> Iterator[tuple[str, str]]:
     yield from (
-        (database, url.render_as_string(hide_password=False))
-        for database, url in _fresh_database()
+        (database, url.render_as_string(hide_password=False)) for database, url in _fresh_database()
     )
 
 
@@ -55,12 +54,12 @@ def test_users_migration_backfills_existing_messages_without_losing_rows(
     fresh_database: tuple[str, str],
 ) -> None:
     _, migration_url = fresh_database
-    config           = _config(migration_url)
+    config = _config(migration_url)
     command.upgrade(config, "0001_messages")
 
-    first_sent  = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    first_sent = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
     second_sent = datetime(2026, 1, 2, 12, 0, tzinfo=UTC)
-    engine      = create_engine(migration_url)
+    engine = create_engine(migration_url)
     try:
         with engine.begin() as connection:
             for message_id, sent_at, body in [
@@ -138,7 +137,7 @@ def test_events_migration_creates_hierarchical_schema_after_dev_wipe(
     fresh_database: tuple[str, str],
 ) -> None:
     _, migration_url = fresh_database
-    config           = _config(migration_url)
+    config = _config(migration_url)
     command.upgrade(config, "0003_user_language")
 
     engine = create_engine(migration_url)

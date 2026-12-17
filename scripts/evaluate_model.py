@@ -13,15 +13,15 @@ from journal_bot.extraction import ExtractionError, ExtractionInput, OpenAIEvent
 
 @dataclass(frozen=True)
 class EvalCase:
-    name:                  str
-    text:                  str
-    reference_datetime:    datetime
-    expected_root_count:   int
-    expected_tags_subset:  tuple[str, ...]
-    expected_date:         date | None
-    expected_data_subset:  dict[str, object]
-    expected_child_count:  int | None = None
-    locale:                str        = "en"
+    name: str
+    text: str
+    reference_datetime: datetime
+    expected_root_count: int
+    expected_tags_subset: tuple[str, ...]
+    expected_date: date | None
+    expected_data_subset: dict[str, object]
+    expected_child_count: int | None = None
+    locale: str = "en"
 
 
 def aware(moment: datetime) -> datetime:
@@ -30,60 +30,60 @@ def aware(moment: datetime) -> datetime:
 
 CASES = [
     EvalCase(
-        name                 = "workout_hierarchy",
-        text                 = "I made a workout. Squats 4 sets 80kg x 8. Bench 4 sets 60kg x 8",
-        reference_datetime   = aware(datetime(2026, 1, 1, 10, 0)),
-        expected_root_count  = 1,
-        expected_tags_subset = ("workout",),
-        expected_date        = None,
-        expected_data_subset = {},
-        expected_child_count = 2,
+        name="workout_hierarchy",
+        text="I made a workout. Squats 4 sets 80kg x 8. Bench 4 sets 60kg x 8",
+        reference_datetime=aware(datetime(2026, 1, 1, 10, 0)),
+        expected_root_count=1,
+        expected_tags_subset=("workout",),
+        expected_date=None,
+        expected_data_subset={},
+        expected_child_count=2,
     ),
     EvalCase(
-        name                 = "activity_yesterday",
-        text                 = "Yesterday I ran 5 km in 27 minutes",
-        reference_datetime   = aware(datetime(2026, 1, 1, 10, 0)),
-        expected_root_count  = 1,
-        expected_tags_subset = (),
-        expected_date        = date(2025, 12, 31),
-        expected_data_subset = {"distance_km": 5, "duration_min": 27},
+        name="activity_yesterday",
+        text="Yesterday I ran 5 km in 27 minutes",
+        reference_datetime=aware(datetime(2026, 1, 1, 10, 0)),
+        expected_root_count=1,
+        expected_tags_subset=(),
+        expected_date=date(2025, 12, 31),
+        expected_data_subset={"distance_km": 5, "duration_min": 27},
     ),
     EvalCase(
-        name                 = "food_calories",
-        text                 = "Lunch, 540 kcal",
-        reference_datetime   = aware(datetime(2026, 1, 1, 10, 0)),
-        expected_root_count  = 1,
-        expected_tags_subset = (),
-        expected_date        = None,
-        expected_data_subset = {"calories_kcal": 540},
+        name="food_calories",
+        text="Lunch, 540 kcal",
+        reference_datetime=aware(datetime(2026, 1, 1, 10, 0)),
+        expected_root_count=1,
+        expected_tags_subset=(),
+        expected_date=None,
+        expected_data_subset={"calories_kcal": 540},
     ),
     EvalCase(
-        name                 = "reading_new_domain",
-        text                 = "Read 30 pages of Dune",
-        reference_datetime   = aware(datetime(2026, 1, 1, 10, 0)),
-        expected_root_count  = 1,
-        expected_tags_subset = (),
-        expected_date        = None,
-        expected_data_subset = {"pages": 30},
+        name="reading_new_domain",
+        text="Read 30 pages of Dune",
+        reference_datetime=aware(datetime(2026, 1, 1, 10, 0)),
+        expected_root_count=1,
+        expected_tags_subset=(),
+        expected_date=None,
+        expected_data_subset={"pages": 30},
     ),
     EvalCase(
-        name                 = "question_no_event",
-        text                 = "How much did I run in November?",
-        reference_datetime   = aware(datetime(2026, 1, 1, 10, 0)),
-        expected_root_count  = 0,
-        expected_tags_subset = (),
-        expected_date        = None,
-        expected_data_subset = {},
+        name="question_no_event",
+        text="How much did I run in November?",
+        reference_datetime=aware(datetime(2026, 1, 1, 10, 0)),
+        expected_root_count=0,
+        expected_tags_subset=(),
+        expected_date=None,
+        expected_data_subset={},
     ),
     EvalCase(
-        name                 = "russian_activity_yesterday",
-        text                 = "Вчера я пробежал 5 км за 27 минут",
-        reference_datetime   = aware(datetime(2026, 1, 1, 10, 0)),
-        expected_root_count  = 1,
-        expected_tags_subset = (),
-        expected_date        = date(2025, 12, 31),
-        expected_data_subset = {"distance_km": 5, "duration_min": 27},
-        locale               = "ru",
+        name="russian_activity_yesterday",
+        text="Вчера я пробежал 5 км за 27 минут",
+        reference_datetime=aware(datetime(2026, 1, 1, 10, 0)),
+        expected_root_count=1,
+        expected_tags_subset=(),
+        expected_date=date(2025, 12, 31),
+        expected_data_subset={"distance_km": 5, "duration_min": 27},
+        locale="ru",
     ),
 ]
 
@@ -102,14 +102,14 @@ def _contains_subset(actual: object, expected: object) -> bool:
 
 
 async def run_evaluation() -> int:
-    settings      = get_settings()
-    extractor     = OpenAIEventExtractor(
-        base_url          = settings.openai_base_url,
-        api_key           = settings.openai_api_key,
-        model             = settings.openai_model,
-        timeout_seconds   = settings.openai_timeout_seconds,
-        max_output_tokens = settings.openai_max_output_tokens,
-        structured_output = settings.openai_structured_output,
+    settings = get_settings()
+    extractor = OpenAIEventExtractor(
+        base_url=settings.openai_base_url,
+        api_key=settings.openai_api_key,
+        model=settings.openai_model,
+        timeout_seconds=settings.openai_timeout_seconds,
+        max_output_tokens=settings.openai_max_output_tokens,
+        structured_output=settings.openai_structured_output,
     )
     discrepancies = 0
     try:
@@ -117,11 +117,11 @@ async def run_evaluation() -> int:
             try:
                 result = await extractor.extract(
                     ExtractionInput(
-                        text               = case.text,
-                        reference_datetime = case.reference_datetime,
-                        timezone           = settings.timezone,
-                        known_tags         = [],
-                        locale             = case.locale,
+                        text=case.text,
+                        reference_datetime=case.reference_datetime,
+                        timezone=settings.timezone,
+                        known_tags=[],
+                        locale=case.locale,
                     )
                 )
             except ExtractionError as exc:
@@ -149,7 +149,7 @@ async def run_evaluation() -> int:
                     case.expected_child_count is not None
                     and len(root.children) != case.expected_child_count
                 ):
-                    count  = case.expected_child_count
+                    count = case.expected_child_count
                     actual = len(root.children)
                     case_errors.append(f"children expected={count} actual={actual}")
             if case_errors:

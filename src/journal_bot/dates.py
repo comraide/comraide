@@ -14,8 +14,8 @@ def local_reference_datetime(sent_at: datetime, timezone: str) -> datetime:
 
 
 def months_before(day: date, months: int) -> date:
-    index  = day.year * 12 + (day.month - 1) - months
-    year   = index // 12
-    month  = index % 12 + 1
-    last   = calendar.monthrange(year, month)[1]
+    index = day.year * 12 + (day.month - 1) - months
+    year = index // 12
+    month = index % 12 + 1
+    last = calendar.monthrange(year, month)[1]
     return date(year, month, min(day.day, last))

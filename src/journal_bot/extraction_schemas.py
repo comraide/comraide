@@ -5,16 +5,17 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-MAX_ROOT_EVENTS     = 5
-MAX_CHILD_EVENTS    = 20
-MAX_TAGS_PER_EVENT  = 5
-MAX_TAG_CHARS       = 32
-MAX_DATA_KEYS       = 20
-MAX_DATA_DEPTH      = 4
-MAX_DATA_ITEMS      = 60
-MAX_DATA_STRING     = 200
+MAX_ROOT_EVENTS = 5
+MAX_CHILD_EVENTS = 20
+MAX_TAGS_PER_EVENT = 5
+MAX_TAG_CHARS = 32
+MAX_DATA_KEYS = 20
+MAX_DATA_DEPTH = 4
+MAX_DATA_ITEMS = 60
+MAX_DATA_STRING = 200
 
 _TAG_RE = re.compile(r"^\w[\w-]*$", re.UNICODE)
+_LANGUAGE_RE = re.compile(r"^[a-z]{2,3}(-[a-z]{2,8})?$")
 
 
 def _valid_tag(value: object) -> bool:
@@ -44,7 +45,7 @@ def _json_items(value: object) -> int:
     stack: list[object] = [value]
     while stack:
         current = stack.pop()
-        count  += 1
+        count += 1
         if isinstance(current, dict):
             stack.extend(current.values())
         elif isinstance(current, list):
@@ -109,9 +110,9 @@ def validate_tags(value: object) -> list[str]:
 
 
 class ExtractedChild(StrictSchema):
-    tags:       Tags
-    event_date: date | None       = None
-    data:       dict[str, object] = {}
+    tags: Tags
+    event_date: date | None = None
+    data: dict[str, object] = {}
 
     @field_validator("tags", mode="before")
     @classmethod
@@ -129,9 +130,18 @@ class ExtractedEvent(ExtractedChild):
 
 
 class ExtractionResult(StrictSchema):
-    """The model response: a flat list of root events with one level of children."""
+    """The model response: detected message language plus root events with one child level."""
 
+    language: str
     events: Annotated[list[ExtractedEvent], Field(max_length=MAX_ROOT_EVENTS)]
+
+    @field_validator("language")
+    @classmethod
+    def validate_language(cls, value: str) -> str:
+        if _LANGUAGE_RE.fullmatch(value) is None:
+            msg = "language must be a lowercase ISO 639 code such as en, ru or pt-br"
+            raise ValueError(msg)
+        return value
 
 
 class ExtractionValidationError(ValueError):
@@ -148,13 +158,14 @@ def validate_extraction_payload(payload: object) -> ExtractionResult:
 EXTRACTION_JSON_SCHEMA: dict[str, object] = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["events"],
+    "required": ["language", "events"],
     "properties": {
+        "language": {"type": "string", "maxLength": 12},
         "events": {
             "type": "array",
             "maxItems": MAX_ROOT_EVENTS,
             "items": {"$ref": "#/$defs/root_event"},
-        }
+        },
     },
     "$defs": {
         "root_event": {

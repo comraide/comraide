@@ -11,12 +11,12 @@ from journal_bot.extraction import ExtractionError, ExtractionInput, OpenAIEvent
 
 def make_extractor(*, structured_output: bool = True) -> OpenAIEventExtractor:
     return OpenAIEventExtractor(
-        base_url          = "http://model.invalid/v1",
-        api_key           = "test-key",
-        model             = "test-model",
-        timeout_seconds   = 1,
-        max_output_tokens = 500,
-        structured_output = structured_output,
+        base_url="http://model.invalid/v1",
+        api_key="test-key",
+        model="test-model",
+        timeout_seconds=1,
+        max_output_tokens=500,
+        structured_output=structured_output,
     )
 
 
@@ -26,11 +26,11 @@ def completion_with_content(content: str) -> object:
 
 def extraction_input(text: str = "text", *, locale: str = "en") -> ExtractionInput:
     return ExtractionInput(
-        text               = text,
-        reference_datetime = datetime(2026, 1, 1, 10, 0, tzinfo=UTC),
-        timezone           = "UTC",
-        known_tags         = ["running", "food"],
-        locale             = locale,
+        text=text,
+        reference_datetime=datetime(2026, 1, 1, 10, 0, tzinfo=UTC),
+        timezone="UTC",
+        known_tags=["running", "food"],
+        locale=locale,
     )
 
 
@@ -48,7 +48,7 @@ def valid_event_payload(**overrides: object) -> dict[str, object]:
 @pytest.mark.asyncio
 async def test_mocked_valid_response_validates_pipeline(monkeypatch: pytest.MonkeyPatch) -> None:
     extractor = make_extractor()
-    payload   = {"events": [valid_event_payload()]}
+    payload = {"language": "en", "events": [valid_event_payload()]}
     captured: dict[str, object] = {}
 
     async def fake_create(**kwargs: object) -> object:
@@ -60,7 +60,7 @@ async def test_mocked_valid_response_validates_pipeline(monkeypatch: pytest.Monk
 
     assert len(result.events) == 1
     assert result.events[0].tags == ["running"]
-    messages     = captured["messages"]
+    messages = captured["messages"]
     user_payload = json.loads(messages[1]["content"])
     assert user_payload == {
         "text": "Ran 5 km",
@@ -78,7 +78,7 @@ async def test_russian_locale_selects_russian_extraction_prompt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     extractor = make_extractor()
-    payload   = {"events": []}
+    payload = {"language": "en", "events": []}
     captured: dict[str, object] = {}
 
     async def fake_create(**kwargs: object) -> object:
@@ -100,7 +100,9 @@ async def test_invalid_model_output_is_rejected_without_fallback(
     extractor = make_extractor()
 
     async def fake_create(**kwargs: object) -> object:
-        return completion_with_content(json.dumps({"events": [{"tags": ["BAD TAG"]}]}))
+        return completion_with_content(
+            json.dumps({"language": "en", "events": [{"tags": ["BAD TAG"]}]})
+        )
 
     monkeypatch.setattr(extractor._client.chat.completions, "create", fake_create)
     with pytest.raises(ExtractionError) as error:
@@ -175,7 +177,7 @@ async def test_json_object_mode_when_structured_output_disabled(
 
     async def fake_create(**kwargs: object) -> object:
         captured.update(kwargs)
-        return completion_with_content(json.dumps({"events": []}))
+        return completion_with_content(json.dumps({"language": "en", "events": []}))
 
     monkeypatch.setattr(extractor._client.chat.completions, "create", fake_create)
     await extractor.extract(extraction_input())
@@ -189,7 +191,7 @@ async def test_llm_request_and_response_are_logged_at_debug(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     extractor = make_extractor()
-    payload   = {"events": [valid_event_payload()]}
+    payload = {"language": "en", "events": [valid_event_payload()]}
 
     async def fake_create(**kwargs: object) -> object:
         return completion_with_content(json.dumps(payload))
@@ -200,7 +202,7 @@ async def test_llm_request_and_response_are_logged_at_debug(
         await extractor.extract(extraction_input(long_text))
 
     messages = [r.getMessage() for r in caplog.records if r.name == "journal_bot.llm"]
-    request  = [m for m in messages if m.startswith("llm request")]
+    request = [m for m in messages if m.startswith("llm request")]
     assert len(request) == 1
     assert "model=test-model" in request[0]
     assert "locale=en" in request[0]

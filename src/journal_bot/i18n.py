@@ -6,8 +6,8 @@ from importlib.resources import files
 from babel.messages.mofile import write_mo
 from babel.messages.pofile import read_po
 
-DEFAULT_LOCALE     = "en"
-CATALOG_DOMAIN     = "journal_bot"
+DEFAULT_LOCALE = "en"
+CATALOG_DOMAIN = "journal_bot"
 CATALOGS_DIRECTORY = "locales"
 
 
@@ -49,10 +49,10 @@ def _message(locale: str, key: str, *, plural_key: str | None = None, count: int
     normalized = normalize_language_code(locale)
     if plural_key is None:
         rendered = _compiled_translations(normalized).gettext(key)
-        missing  = rendered == key
+        missing = rendered == key
     else:
         rendered = _compiled_translations(normalized).ngettext(key, plural_key, count)
-        missing  = rendered in {key, plural_key}
+        missing = rendered in {key, plural_key}
     if missing and normalized != DEFAULT_LOCALE:
         if plural_key is None:
             rendered = _compiled_translations(DEFAULT_LOCALE).gettext(key)
@@ -69,13 +69,13 @@ def catalog_text(locale: str, key: str, /, **placeholders: object) -> str:
 
 
 def catalog_plural(
-    locale:       str,
+    locale: str,
     singular_key: str,
-    plural_key:   str,
-    count:        int,
+    plural_key: str,
+    count: int,
     /,
     **placeholders: object,
 ) -> str:
     rendered = _message(locale, singular_key, plural_key=plural_key, count=count)
-    values   = {"count": count, **placeholders}
+    values = {"count": count, **placeholders}
     return rendered % values

@@ -1,0 +1,143 @@
+import { useEffect, useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { api } from '../api';
+import type { EventEntry, MessagePage } from '../api';
+
+function EventView({ event }: { event: EventEntry }) {
+  const entries = Object.entries(event.data);
+  return (
+    <div
+      className={`mt-2 rounded border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs ${
+        event.parent_id !== null ? 'ml-5 border-l-2 border-l-sky-700' : ''
+      }`}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        {event.tags.map((tag) => (
+          <span
+            key={tag}
+            className="rounded bg-sky-900/60 px-1.5 py-0.5 text-sky-200"
+          >
+            {tag}
+          </span>
+        ))}
+        <span className="text-slate-500">{event.event_date}</span>
+      </div>
+      {entries.length > 0 && (
+        <dl className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+          {entries.map(([key, value]) => (
+            <div key={key} className="contents">
+              <dt className="text-slate-500">{key}</dt>
+              <dd className="text-slate-300">
+                {typeof value === 'object' ? JSON.stringify(value) : String(value)}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </div>
+  );
+}
+
+export function UserDetailPage() {
+  const params = useParams<{ userId: string }>();
+  const userId = Number(params.userId);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const page = Math.max(1, Number(searchParams.get('page') ?? '1') || 1);
+  const [data, setData] = useState<MessagePage | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setData(null);
+    api
+      .listUserMessages(userId, page)
+      .then(setData)
+      .catch(() => setError('failed to load messages'));
+  }, [userId, page]);
+
+  const goToPage = (target: number) => {
+    setSearchParams({ page: String(target) });
+  };
+
+  if (error !== null) {
+    return (
+      <p role="alert" className="text-sm text-red-400">
+        {error}
+      </p>
+    );
+  }
+  if (data === null) {
+    return <p className="text-slate-400">Loading…</p>;
+  }
+  return (
+    <div>
+      <div className="mb-4 flex items-baseline justify-between">
+        <h1 className="text-lg font-semibold">
+          User {userId}
+          <span className="ml-3 text-sm font-normal text-slate-400">
+            {data.total} messages
+          </span>
+        </h1>
+        <Link to="/users" className="text-sm text-sky-400 hover:text-sky-300">
+          ← all users
+        </Link>
+      </div>
+      {data.items.length === 0 ? (
+        <p className="text-slate-400">No messages.</p>
+      ) : (
+        <ol className="space-y-3">
+          {data.items.map((message) => (
+            <li
+              key={`${message.direction}-${message.telegram_message_id}`}
+              className={`rounded border px-4 py-3 ${
+                message.direction === 'inbound'
+                  ? 'border-slate-800 bg-slate-900'
+                  : 'border-slate-800/50 bg-slate-900/40 ml-8'
+              }`}
+            >
+              <div className="flex items-baseline justify-between gap-3">
+                <span
+                  className={`text-xs font-medium uppercase tracking-wide ${
+                    message.direction === 'inbound' ? 'text-sky-400' : 'text-slate-500'
+                  }`}
+                >
+                  {message.direction === 'inbound' ? 'user' : 'bot'}
+                </span>
+                <span className="text-xs text-slate-500">
+                  {new Date(message.sent_at).toLocaleString()}
+                  <span className="ml-2 rounded bg-slate-800 px-1.5 py-0.5">
+                    {message.status}
+                  </span>
+                </span>
+              </div>
+              <p className="mt-1 whitespace-pre-wrap text-sm text-slate-100">{message.body}</p>
+              {message.events.map((event) => (
+                <EventView key={event.id} event={event} />
+              ))}
+            </li>
+          ))}
+        </ol>
+      )}
+      {data.pages > 1 && (
+        <nav className="mt-6 flex items-center justify-center gap-4" aria-label="pagination">
+          <button
+            onClick={() => goToPage(page - 1)}
+            disabled={page <= 1}
+            className="rounded bg-slate-800 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-700 disabled:opacity-40"
+          >
+            ← Older
+          </button>
+          <span className="text-sm text-slate-400">
+            page {data.page} of {data.pages}
+          </span>
+          <button
+            onClick={() => goToPage(page + 1)}
+            disabled={page >= data.pages}
+            className="rounded bg-slate-800 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-700 disabled:opacity-40"
+          >
+            Newer →
+          </button>
+        </nav>
+      )}
+    </div>
+  );
+}

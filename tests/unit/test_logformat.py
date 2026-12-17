@@ -12,7 +12,7 @@ def test_truncate_content_keeps_short_text() -> None:
 
 
 def test_truncate_content_truncates_to_limit_with_marker() -> None:
-    text      = "x" * 150
+    text = "x" * 150
     truncated = truncate_content(text)
     assert len(truncated) == 103
     assert truncated == "x" * 100 + "..."
@@ -28,12 +28,12 @@ def make_record(name: str, level: int, message: str = "msg") -> logging.LogRecor
 
 
 def test_formatter_colors_each_category_type() -> None:
-    formatter  = CategoryColorFormatter(use_color=True)
+    formatter = CategoryColorFormatter(use_color=True)
     categories = {
-        "journal_bot.telegram.in":  ("telegram-in", "36"),
+        "journal_bot.telegram.in": ("telegram-in", "36"),
         "journal_bot.telegram.out": ("telegram-out", "32"),
-        "journal_bot.llm":          ("llm", "35"),
-        "journal_bot.sql":          ("sql", "34"),
+        "journal_bot.llm": ("llm", "35"),
+        "journal_bot.sql": ("sql", "34"),
     }
     for name, (tag, color) in categories.items():
         line = formatter.format(make_record(name, logging.DEBUG))
@@ -42,7 +42,7 @@ def test_formatter_colors_each_category_type() -> None:
 
 def test_formatter_falls_back_to_level_color_for_other_loggers() -> None:
     formatter = CategoryColorFormatter(use_color=True)
-    line      = formatter.format(make_record("journal_bot.main", logging.ERROR))
+    line = formatter.format(make_record("journal_bot.main", logging.ERROR))
     assert "\x1b[31mjournal_bot.main\x1b[0m" in line
     info_line = formatter.format(make_record("journal_bot.main", logging.INFO))
     assert "\x1b[" not in info_line
@@ -50,7 +50,7 @@ def test_formatter_falls_back_to_level_color_for_other_loggers() -> None:
 
 def test_formatter_without_color_is_plain() -> None:
     formatter = CategoryColorFormatter(use_color=False)
-    line      = formatter.format(make_record("journal_bot.sql", logging.DEBUG, "sql=SELECT 1"))
+    line = formatter.format(make_record("journal_bot.sql", logging.DEBUG, "sql=SELECT 1"))
     assert "\x1b[" not in line
     assert "sql: sql=SELECT 1" in line
     assert "DEBUG" in line

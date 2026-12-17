@@ -14,23 +14,23 @@ MAX_SUM_KEYS = 20
 
 @dataclass(frozen=True, slots=True)
 class ListedEvent:
-    event_date:          date
-    sent_at:             datetime
+    event_date: date
+    sent_at: datetime
     telegram_message_id: int
-    body:                str
+    body: str
 
 
 @dataclass(frozen=True, slots=True)
 class KeySum:
-    key:    str
-    total:  Decimal
-    count:  int
+    key: str
+    total: Decimal
+    count: int
 
 
 @dataclass(frozen=True, slots=True)
 class StatsSummary:
     count: int
-    sums:  list[KeySum]
+    sums: list[KeySum]
 
 
 def _ready_join_filters(
@@ -61,14 +61,14 @@ def _events_joined_messages() -> Select[tuple[EventRow, MessageRow]]:
 async def list_events(
     session: AsyncSession,
     *,
-    user_id:   int,
-    tag:       str,
+    user_id: int,
+    tag: str,
     date_from: date,
-    date_to:   date,
-    limit:     int = 10,
+    date_to: date,
+    limit: int = 10,
 ) -> tuple[list[ListedEvent], int]:
     filters = _ready_join_filters(user_id, tag, date_from, date_to)
-    rows    = (
+    rows = (
         await session.execute(
             _events_joined_messages()
             .where(*filters)
@@ -80,7 +80,7 @@ async def list_events(
         )
     ).all()
     events: list[ListedEvent] = []
-    seen:   set[tuple[int, int]] = set()
+    seen: set[tuple[int, int]] = set()
     for event_row, message_row in rows:
         key = (message_row.chat_id, message_row.telegram_message_id)
         if key in seen:
@@ -89,10 +89,10 @@ async def list_events(
         if len(events) < limit:
             events.append(
                 ListedEvent(
-                    event_date          = event_row.event_date,
-                    sent_at             = message_row.sent_at,
-                    telegram_message_id = message_row.telegram_message_id,
-                    body                = message_row.body,
+                    event_date=event_row.event_date,
+                    sent_at=message_row.sent_at,
+                    telegram_message_id=message_row.telegram_message_id,
+                    body=message_row.body,
                 )
             )
     return events, len(seen)
@@ -101,13 +101,13 @@ async def list_events(
 async def stats_events(
     session: AsyncSession,
     *,
-    user_id:   int,
-    tag:       str,
+    user_id: int,
+    tag: str,
     date_from: date,
-    date_to:   date,
+    date_to: date,
 ) -> StatsSummary:
     filters = _ready_join_filters(user_id, tag, date_from, date_to)
-    rows    = (
+    rows = (
         await session.execute(
             select(EventRow.data)
             .select_from(EventRow)
@@ -120,15 +120,15 @@ async def stats_events(
         )
     ).all()
     totals: dict[str, Decimal] = {}
-    counts: dict[str, int]     = {}
+    counts: dict[str, int] = {}
     for (data,) in rows:
         for key, value in data.items():
             if isinstance(value, bool) or not isinstance(value, int | float):
                 continue
             totals[key] = totals.get(key, Decimal(0)) + Decimal(str(value))
             counts[key] = counts.get(key, 0) + 1
-    keys  = sorted(totals)[:MAX_SUM_KEYS]
-    sums  = [KeySum(key=key, total=totals[key], count=counts[key]) for key in keys]
+    keys = sorted(totals)[:MAX_SUM_KEYS]
+    sums = [KeySum(key=key, total=totals[key], count=counts[key]) for key in keys]
     return StatsSummary(count=len(rows), sums=sums)
 
 
@@ -138,14 +138,14 @@ def format_stats(summary: StatsSummary, *, locale: str) -> str:
     lines = [catalog_plural(locale, "stats.records", "stats.records_plural", summary.count)]
     for key_sum in summary.sums:
         rendered = decimal_text(key_sum.total, locale=locale)
-        value    = catalog_plural(
+        value = catalog_plural(
             locale,
             "stats.coverage",
             "stats.coverage_plural",
             summary.count,
-            rendered = rendered,
-            present  = key_sum.count,
-            total    = summary.count,
+            rendered=rendered,
+            present=key_sum.count,
+            total=summary.count,
         )
         lines.append(catalog_text(locale, "stats.key_line", key=key_sum.key, value=value))
     return "\n".join(lines)
@@ -153,10 +153,10 @@ def format_stats(summary: StatsSummary, *, locale: str) -> str:
 
 def format_list(
     events: list[ListedEvent],
-    total:  int,
+    total: int,
     *,
     max_chars: int,
-    locale:    str,
+    locale: str,
 ) -> str:
     if total == 0:
         return catalog_text(locale, "stats.no_records")

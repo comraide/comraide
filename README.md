@@ -1,6 +1,6 @@
 # Personal Telegram journal
 
-A self-hosted bot for private-chat users. It stores each user's text messages in PostgreSQL, analyzes each message independently through a configured OpenAI-compatible endpoint and returns localized confirmations, per-user record lists and simple totals. English is the default interface and Russian is available for users whose Telegram language code is exactly `ru`.
+A self-hosted bot for private-chat users. It stores each user's text messages in PostgreSQL, analyzes each message independently through a configured OpenAI-compatible endpoint and returns localized confirmations, per-user record lists and simple totals. English is the default interface and Russian is available for users whose Telegram language code is exactly `ru`. A web admin interface (FastAPI + React) lets the operator manage admin accounts and inspect users' message history with parsed events.
 
 The main architectural constraint is that one Telegram message occupies exactly one row in `messages`, and its current interpretation is a small tree of rows in `events`: root events with at most one level of children, each carrying its own open-ended tags, event date and free-form JSONB measurements. Every transcript row references one row in `users`. There are no fixed event types, no sessions, no relationships between messages, no Redis, web panel, plugins or autonomous agents.
 
@@ -43,16 +43,24 @@ You need Docker with Docker Compose v2, a Telegram bot token and an accessible O
    docker compose up --build
    ```
 
-   Compose starts PostgreSQL without publishing its port, waits for readiness, applies migrations once in the `migrate` service and starts the bot's long polling loop. Stop it with `Ctrl+C` or `docker compose down`; the `postgres_data` volume is retained.
+   Compose starts PostgreSQL without publishing its port, waits for readiness, applies migrations once in the `migrate` service, starts the bot's long polling loop and starts the web admin interface on `http://127.0.0.1:8080` (localhost-only by default). Stop it with `Ctrl+C` or `docker compose down`; the `postgres_data` volume is retained.
+
+3. Create the first admin account and sign in:
+
+   ```sh
+   docker compose exec web python -m journal_bot.create_admin you@example.com
+   ```
+
+   The command prompts for the password with hidden input (use `--password` only for scripted setups; 12+ characters required). Then open `http://127.0.0.1:8080` in a browser.
 
    Migration note: migration `0004_events` is an explicitly approved development-stage clean-slate migration - it **deletes all existing rows** in `messages` before moving interpretation into the new `events` table. Do not upgrade an installation whose data you care about without a verified backup and the understanding that pre-events history is intentionally discarded. Later migrations are ordinary non-destructive schema changes.
 
-3. In Telegram send `/start`, then send the test message `Started a workout`. The bot should reply with a short confirmation.
+4. In Telegram send `/start`, then send the test message `Started a workout`. The bot should reply with a short confirmation.
 
 ## What the bot does
 
 - Accepts only text messages and edits (`message`, `edited_message`) from accepted users in private chats. When `ALLOWED_USER_IDS` is set, unlisted users are ignored before storage, inference or replies. Groups and non-text updates are always ignored.
-- Creates one `users` row for each accepted Telegram user, stores the user's latest raw Telegram interface language code and keeps `/list`, `/stats` and `/retry` isolated per user.
+- Creates one `users` row for each accepted Telegram user, stores the user's raw interface language preference and keeps `/list`, `/stats`, `/retry` and `/language` isolated per user.
 - Stores every accepted inbound text, including commands and questions, plus successfully sent text replies. Editing deletes the message's events and replaces the whole tree after reanalysis. Deleting a Telegram message does not delete the local copy.
 - Analyzes free-form messages independently, without neighboring context. Commands are handled only by code.
 - Tags are open-ended: the model reuses the tags you already used in the last 3 months, falls back to `journal` for random notes and invents a new tag when you start tracking something new (reading, water consumption or anything else) - no code change or migration is ever needed for a new tracking domain.
@@ -61,9 +69,19 @@ You need Docker with Docker Compose v2, a Telegram bot token and an accessible O
 - If analysis fails, the text remains in the database with status `failed`. `/retry`, sent as a reply to your unanalyzed message, queues the same row again.
 - Questions, ordinary conversation, commands and bot replies have status `ignored` and are excluded from statistics.
 
+## Web admin interface
+
+The `web` compose service serves a React single-page admin interface and its JSON API from one FastAPI process. It binds to `127.0.0.1:8080` on the host by default; exposing it beyond localhost is an explicit operator decision and should only happen behind TLS (`WEB_COOKIE_SECURE=true` in that case).
+
+- Authentication uses email+password admin accounts stored in the `admins` table with argon2id password hashes. Sessions are signed cookies (HttpOnly, SameSite=Lax, 7-day expiry).
+- Set `WEB_SESSION_SECRET` to a long random value in production; when unset a random secret is generated at every start, which invalidates all sessions on restart.
+- Failed logins are throttled per client and email (5 attempts per minute). Your own account and the last remaining admin account cannot be deleted.
+- Admin pages: manage admin accounts, list Telegram users with message counts, and inspect any user's full transcript in historical order (20 messages per page) with parsed event tags, dates and measurement data.
+- The interface is read-only for journal data. A future user-facing analytics part (Telegram mini-app) will use a separate Telegram-initData authentication mechanism, not admin accounts.
+
 ## Interface languages
 
-The bot reads Telegram `from_user.language_code` on every accepted inbound message or edit and updates `users.language_code` to the latest raw value, including NULL when Telegram omits it. Exact `ru` selects Russian; exact `en` selects English; absent or unsupported codes fall back to English without rewriting the stored raw value. Command responses, confirmations, reports, analysis-failure messages and the LLM extraction prompt use that effective locale. Slash command names, tags and measurement key names stay the same in every locale.
+The bot detects the language of every processed message through the model and answers in the message language when a catalog exists for it. The stored `users.language_code` preference is filled only while empty: by the Telegram `from_user.language_code` value when present (NULL never changes anything) and by a detected non-English message language (detected English never fills, since English is the fallback anyway). `/language` shows an inline keyboard with every available locale plus an automatic option; a manual choice is never overwritten by automatic sources, and automatic resets the preference. Exact `ru` selects Russian, exact `en` selects English; absent or unsupported codes fall back to English without rewriting the stored raw value. Command responses, reports, analysis-failure messages and the LLM extraction prompt use the stored effective locale. Slash command names, tags and measurement key names stay the same in every locale.
 
 Message catalogs and LLM prompts live outside Python code in `src/journal_bot/locales/<locale>/LC_MESSAGES/journal_bot.po`. The runtime discovers catalog directories that contain this file. Adding a future language therefore starts with a new gettext catalog and tests.
 
@@ -85,9 +103,33 @@ Message catalogs and LLM prompts live outside Python code in `src/journal_bot/lo
 7. Restart the bot container while the model is delayed: the pending record should be picked up after startup.
 8. If several users are allowed, send distinct activity notes from two accounts and verify that each account's `/list` and `/stats` show only its own records.
 
+## Running locally without Docker Compose
+
+You need a configured `.env` whose `DATABASE_URL` points to your local PostgreSQL, plus `make setup` once. Settings load `.env` automatically. Apply migrations first (`make migrate`) and create an admin once (`uv run python -m journal_bot.create_admin you@example.com`).
+
+The simplest option is one command for everything:
+
+```sh
+make dev
+```
+
+It applies migrations, then runs the bot, the web API and the Vite dev server in parallel. Open `http://localhost:5173` in the browser. `Ctrl+C` stops all three processes. This is the recommended setup for local development and manual testing.
+
+To run the processes individually instead, use three terminals:
+
+| Command | Purpose |
+|---|---|
+| `make bot` | long-polling bot process |
+| `make web` | web API on `http://127.0.0.1:8000` |
+| `make dev-frontend` | Vite dev server on `http://localhost:5173` with API proxy to port 8000 |
+
+For production-like static serving without Vite, build once (`cd frontend && npm run build`) and run the web process with `WEB_STATIC_DIR=frontend/dist uv run python -m journal_bot.web`; everything is then served directly on `http://127.0.0.1:8000`. The variable is needed locally because the packaged static directory only exists inside the container image.
+
+With `WEB_SESSION_SECRET` unset, every web process restart invalidates all admin sessions.
+
 ## Development and quality checks
 
-You need Python 3.15, uv and PostgreSQL 18. Local integration tests use the separate `journal_bot_test` database on `localhost` by default; override it with `JOURNAL_TEST_DATABASE_URL`. The database name must contain `test`, otherwise the test setup refuses to run.
+You need Python 3.15, uv, PostgreSQL 18 and Node.js 24 for frontend work. Local integration tests use the separate `journal_bot_test` database on `localhost` by default; override it with `JOURNAL_TEST_DATABASE_URL`. The database name must contain `test`, otherwise the test setup refuses to run.
 
 | Command | Purpose |
 |---|---|
@@ -97,7 +139,13 @@ You need Python 3.15, uv and PostgreSQL 18. Local integration tests use the sepa
 | `make check` | Ruff lint, strict mypy, tests with branch coverage at least 80% and `alembic check` on a disposable database |
 | `make security` | pip-audit against dependencies exported from the lockfile plus Gitleaks |
 | `make eval` | explicit opt-in synthetic evaluation through the live configured model |
-| `docker compose up --build` | start the DB, wait for readiness, migrate once and start the bot |
+| `docker compose up --build` | start the DB, wait for readiness, migrate once, start bot and web |
+| `cd frontend && npm run dev` | Vite dev server with API proxy to `localhost:8000` |
+| `cd frontend && npm run typecheck` | TypeScript strict typecheck |
+| `cd frontend && npm test` | vitest component tests |
+| `cd frontend && npm run build` | production static build into `frontend/dist` |
+
+For local backend work on the web API, run `uv run python -m journal_bot.web` (defaults to `127.0.0.1:8000`) with the frontend dev server in another terminal.
 
 `make eval` may make paid requests to the selected endpoint and does not run in CI. Normal tests use fake Telegram/model transports; development and CI do not need real keys.
 

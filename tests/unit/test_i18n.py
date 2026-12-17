@@ -50,20 +50,18 @@ def test_supported_locale_discovery_and_exact_normalization() -> None:
 
 def test_gettext_catalogs_have_matching_complete_messages() -> None:
     english_catalog = _catalog("en")
-    english         = _messages(english_catalog)
+    english = _messages(english_catalog)
     assert len(english) > 20
 
     for locale in sorted(supported_locales()):
         localized_catalog = _catalog(locale)
-        localized         = _messages(localized_catalog)
+        localized = _messages(localized_catalog)
         assert set(localized) == set(english)
         for key, english_message in english.items():
             localized_message = localized[key]
             assert english_message.string
             assert localized_message.string
-            assert _placeholders(english_message.string) == _placeholders(
-                localized_message.string
-            )
+            assert _placeholders(english_message.string) == _placeholders(localized_message.string)
             if isinstance(key, tuple):
                 assert isinstance(english_message.string, tuple)
                 assert isinstance(localized_message.string, tuple)
@@ -105,7 +103,4 @@ def test_missing_russian_translation_falls_back_to_english(
 
     monkeypatch.setattr(i18n, "_compiled_translations", fake_translations)
     assert catalog_text("ru", "bot.retrying") == "Retrying analysis."
-    assert (
-        catalog_plural("ru", "stats.records", "stats.records_plural", 2)
-        == "Records: 2"
-    )
+    assert catalog_plural("ru", "stats.records", "stats.records_plural", 2) == "Records: 2"

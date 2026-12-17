@@ -22,7 +22,7 @@ from journal_bot.persistence import (
 )
 from tests.helpers import CHAT_ID, TEST_TIMEZONE, USER_ID, FakeSender, ScriptedExtractor
 
-ROOT                      = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_TEST_DATABASE_URL = "postgresql+psycopg://postgres@localhost:5432/journal_bot_test"
 
 
@@ -31,7 +31,7 @@ def _test_url() -> str:
 
 
 def _assert_safe_test_database(database_url: str) -> None:
-    parsed   = make_url(database_url)
+    parsed = make_url(database_url)
     database = parsed.database or ""
     if "test" not in database.lower():
         raise RuntimeError("integration tests require a dedicated database with 'test' in its name")
@@ -41,12 +41,12 @@ def _assert_safe_test_database(database_url: str) -> None:
 
 
 def _create_database_if_missing(database_url: str) -> None:
-    parsed   = make_url(database_url)
+    parsed = make_url(database_url)
     database = parsed.database or ""
     if re.fullmatch(r"[A-Za-z0-9_]+", database) is None:
         raise RuntimeError("test database name must be a simple identifier")
     admin_url = parsed.set(database="postgres")
-    engine    = create_engine(admin_url, isolation_level="AUTOCOMMIT", echo=False)
+    engine = create_engine(admin_url, isolation_level="AUTOCOMMIT", echo=False)
     try:
         with engine.connect() as connection:
             exists = connection.execute(
@@ -80,27 +80,27 @@ async def session_factory(
 ) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
     engine = create_engine_for_url(test_database_url, pool_size=4)
     async with engine.begin() as connection:
-        await connection.execute(text("TRUNCATE messages, users CASCADE"))
+        await connection.execute(text("TRUNCATE messages, users, admins CASCADE"))
     factory = create_session_factory(engine)
     yield factory
     async with engine.begin() as connection:
-        await connection.execute(text("TRUNCATE messages, users CASCADE"))
+        await connection.execute(text("TRUNCATE messages, users, admins CASCADE"))
     await engine.dispose()
 
 
 @pytest.fixture
 def settings() -> Settings:
     return Settings(
-        telegram_bot_token         = "test-token",
-        allowed_user_ids           = frozenset({USER_ID}),
-        database_url               = "postgresql+psycopg://postgres@localhost:5432/journal_bot_test",
-        timezone                   = TEST_TIMEZONE,
-        openai_base_url            = "http://model.invalid/v1",
-        openai_api_key             = "test-key",
-        openai_model               = "test-model",
-        extraction_max_retries     = 1,
-        extraction_backoff_seconds = 0,
-        max_reply_chars            = 3500,
+        telegram_bot_token="test-token",
+        allowed_user_ids=frozenset({USER_ID}),
+        database_url="postgresql+psycopg://postgres@localhost:5432/journal_bot_test",
+        timezone=TEST_TIMEZONE,
+        openai_base_url="http://model.invalid/v1",
+        openai_api_key="test-key",
+        openai_model="test-model",
+        extraction_max_retries=1,
+        extraction_backoff_seconds=0,
+        max_reply_chars=3500,
     )
 
 
@@ -116,16 +116,16 @@ def sender() -> FakeSender:
 
 @pytest.fixture
 def application(
-    settings:        Settings,
+    settings: Settings,
     session_factory: async_sessionmaker[AsyncSession],
-    sender:          FakeSender,
-    extractor:       ScriptedExtractor,
+    sender: FakeSender,
+    extractor: ScriptedExtractor,
 ):
     return build_application(
-        settings        = settings,
-        session_factory = session_factory,
-        sender          = sender,
-        extractor       = extractor,
+        settings=settings,
+        session_factory=session_factory,
+        sender=sender,
+        extractor=extractor,
     )
 
 

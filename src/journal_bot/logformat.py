@@ -7,22 +7,22 @@ MAX_CONTENT_CHARS = 100
 
 _WHITESPACE = re.compile(r"\s+")
 
-_RESET          = "\x1b[0m"
+_RESET = "\x1b[0m"
 _CATEGORY_TAGS = {
-    "journal_bot.telegram.in":  "telegram-in",
+    "journal_bot.telegram.in": "telegram-in",
     "journal_bot.telegram.out": "telegram-out",
-    "journal_bot.llm":          "llm",
-    "journal_bot.sql":          "sql",
+    "journal_bot.llm": "llm",
+    "journal_bot.sql": "sql",
 }
 _CATEGORY_COLORS = {
-    "journal_bot.telegram.in":  "36",
+    "journal_bot.telegram.in": "36",
     "journal_bot.telegram.out": "32",
-    "journal_bot.llm":          "35",
-    "journal_bot.sql":          "34",
+    "journal_bot.llm": "35",
+    "journal_bot.sql": "34",
 }
 _LEVEL_COLORS = {
-    logging.WARNING:  "33",
-    logging.ERROR:    "31",
+    logging.WARNING: "33",
+    logging.ERROR: "31",
     logging.CRITICAL: "31;1",
 }
 
@@ -56,7 +56,7 @@ class CategoryColorFormatter(logging.Formatter):
             if color is not None:
                 tag = f"\x1b[{color}m{tag}{_RESET}"
         timestamp = self.formatTime(record, "%H:%M:%S")
-        line      = f"{timestamp} {record.levelname:<8} {tag}: {record.getMessage()}"
+        line = f"{timestamp} {record.levelname:<8} {tag}: {record.getMessage()}"
         if record.exc_info:
             line += "\n" + self.formatException(record.exc_info)
         return line
