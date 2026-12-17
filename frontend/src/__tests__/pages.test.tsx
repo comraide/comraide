@@ -107,9 +107,19 @@ describe('UserDetailPage', () => {
     );
 
     await waitFor(() => expect(screen.getByText('I made a workout')).toBeInTheDocument());
+
+    // events are hidden by default behind the toggle button
+    expect(screen.queryByText('reps')).not.toBeInTheDocument();
+    const toggle = screen.getByRole('button', { name: /show events \(2\)/i });
+    fireEvent.click(toggle);
     expect(screen.getAllByText('squats').length).toBeGreaterThan(0);
     expect(screen.getAllByText('workout').length).toBeGreaterThan(0);
     expect(screen.getByText('reps')).toBeInTheDocument();
+
+    // the same button collapses the events again
+    fireEvent.click(screen.getByRole('button', { name: /hide events/i }));
+    expect(screen.queryByText('reps')).not.toBeInTheDocument();
+
     expect(screen.getByText('page 1 of 3')).toBeInTheDocument();
     expect(screen.getByText('45 messages')).toBeInTheDocument();
 
@@ -120,5 +130,105 @@ describe('UserDetailPage', () => {
     const newer = screen.getByRole('button', { name: /newer/i });
     expect(older).toBeDisabled();
     expect(newer).toBeEnabled();
+  });
+
+  it('truncates long messages and toggles expansion both ways', async () => {
+    const longBody = Array.from({ length: 12 }, (_, index) => `line ${index + 1}`).join('\n');
+    const pagePayload = {
+      items: [
+        {
+          telegram_message_id: 7,
+          direction: 'inbound',
+          body: longBody,
+          sent_at: '2026-01-01T12:00:00Z',
+          status: 'ready',
+          events: [],
+        },
+      ],
+      page: 1,
+      pages: 1,
+      total: 1,
+      per_page: 20,
+    };
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = String(input);
+      if (url === '/api/auth/me') {
+        return Promise.resolve(jsonResponse(adminPayload));
+      }
+      return Promise.resolve(jsonResponse(pagePayload));
+    });
+    // jsdom has no layout; simulate a paragraph whose content overflows the clamp.
+    const scrollHeight = vi
+      .spyOn(HTMLElement.prototype, 'scrollHeight', 'get')
+      .mockReturnValue(300);
+    const clientHeight = vi
+      .spyOn(HTMLElement.prototype, 'clientHeight', 'get')
+      .mockReturnValue(100);
+
+    render(
+      <MemoryRouter initialEntries={['/users/42?page=1']}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/users/:userId" element={<UserDetailPage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    const paragraph = await screen.findByText((_, element) => {
+      return element?.tagName === 'P' && (element.textContent ?? '').includes('line 1');
+    });
+    expect(paragraph.className).toContain('line-clamp-5');
+
+    const more = await screen.findByRole('button', { name: /show more/i });
+    fireEvent.click(more);
+    expect(paragraph.className).not.toContain('line-clamp-5');
+
+    const less = screen.getByRole('button', { name: /show less/i });
+    fireEvent.click(less);
+    expect(paragraph.className).toContain('line-clamp-5');
+
+    scrollHeight.mockRestore();
+    clientHeight.mockRestore();
+  });
+
+  it('does not offer expansion for short messages', async () => {
+    const pagePayload = {
+      items: [
+        {
+          telegram_message_id: 8,
+          direction: 'inbound',
+          body: 'short note',
+          sent_at: '2026-01-01T12:00:00Z',
+          status: 'ready',
+          events: [],
+        },
+      ],
+      page: 1,
+      pages: 1,
+      total: 1,
+      per_page: 20,
+    };
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = String(input);
+      if (url === '/api/auth/me') {
+        return Promise.resolve(jsonResponse(adminPayload));
+      }
+      return Promise.resolve(jsonResponse(pagePayload));
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/users/42?page=1']}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/users/:userId" element={<UserDetailPage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    await screen.findByText('short note');
+    // jsdom reports zero overflow, matching a short message that fits the clamp.
+    expect(screen.queryByRole('button', { name: /show more/i })).not.toBeInTheDocument();
   });
 });

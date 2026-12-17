@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import type { EventEntry, MessagePage } from '../api';
@@ -35,6 +35,89 @@ function EventView({ event }: { event: EventEntry }) {
         </dl>
       )}
     </div>
+  );
+}
+
+function CollapsibleBody({ body }: { body: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const [overflowing, setOverflowing] = useState(false);
+  const paragraphRef = useRef<HTMLParagraphElement>(null);
+
+  useEffect(() => {
+    const element = paragraphRef.current;
+    if (element !== null && !expanded) {
+      // scrollHeight measures the full content even while clamped.
+      setOverflowing(element.scrollHeight > element.clientHeight + 1);
+    }
+  }, [body, expanded]);
+
+  return (
+    <div>
+      <p
+        ref={paragraphRef}
+        className={`mt-1 whitespace-pre-wrap text-sm text-slate-100 ${
+          expanded ? '' : 'line-clamp-5'
+        }`}
+      >
+        {body}
+      </p>
+      {(overflowing || expanded) && (
+        <button
+          onClick={() => setExpanded((current) => !current)}
+          aria-expanded={expanded}
+          className="mt-1 text-xs text-sky-400 hover:text-sky-300"
+        >
+          {expanded ? 'Show less' : 'Show more'}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function MessageItem({
+  message,
+}: {
+  message: MessagePage['items'][number];
+}) {
+  const [eventsVisible, setEventsVisible] = useState(false);
+  return (
+    <li
+      className={`rounded border px-4 py-3 ${
+        message.direction === 'inbound'
+          ? 'border-slate-800 bg-slate-900'
+          : 'border-slate-800/50 bg-slate-900/40 ml-8'
+      }`}
+    >
+      <div className="flex items-baseline justify-between gap-3">
+        <span
+          className={`text-xs font-medium uppercase tracking-wide ${
+            message.direction === 'inbound' ? 'text-sky-400' : 'text-slate-500'
+          }`}
+        >
+          {message.direction === 'inbound' ? 'user' : 'bot'}
+        </span>
+        <span className="text-xs text-slate-500">
+          {new Date(message.sent_at).toLocaleString()}
+          <span className="ml-2 rounded bg-slate-800 px-1.5 py-0.5">{message.status}</span>
+        </span>
+      </div>
+      <CollapsibleBody body={message.body} />
+      {message.events.length > 0 && (
+        <div className="mt-2">
+          <button
+            onClick={() => setEventsVisible((current) => !current)}
+            aria-expanded={eventsVisible}
+            className="rounded bg-slate-800 px-2 py-1 text-xs text-slate-300 hover:bg-slate-700"
+          >
+            {eventsVisible
+              ? 'Hide events'
+              : `Show events (${message.events.length})`}
+          </button>
+          {eventsVisible &&
+            message.events.map((event) => <EventView key={event.id} event={event} />)}
+        </div>
+      )}
+    </li>
   );
 }
 
@@ -86,34 +169,10 @@ export function UserDetailPage() {
       ) : (
         <ol className="space-y-3">
           {data.items.map((message) => (
-            <li
+            <MessageItem
               key={`${message.direction}-${message.telegram_message_id}`}
-              className={`rounded border px-4 py-3 ${
-                message.direction === 'inbound'
-                  ? 'border-slate-800 bg-slate-900'
-                  : 'border-slate-800/50 bg-slate-900/40 ml-8'
-              }`}
-            >
-              <div className="flex items-baseline justify-between gap-3">
-                <span
-                  className={`text-xs font-medium uppercase tracking-wide ${
-                    message.direction === 'inbound' ? 'text-sky-400' : 'text-slate-500'
-                  }`}
-                >
-                  {message.direction === 'inbound' ? 'user' : 'bot'}
-                </span>
-                <span className="text-xs text-slate-500">
-                  {new Date(message.sent_at).toLocaleString()}
-                  <span className="ml-2 rounded bg-slate-800 px-1.5 py-0.5">
-                    {message.status}
-                  </span>
-                </span>
-              </div>
-              <p className="mt-1 whitespace-pre-wrap text-sm text-slate-100">{message.body}</p>
-              {message.events.map((event) => (
-                <EventView key={event.id} event={event} />
-              ))}
-            </li>
+              message={message}
+            />
           ))}
         </ol>
       )}
