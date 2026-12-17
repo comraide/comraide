@@ -14,6 +14,26 @@ from journal_bot.shared.logformat import truncate_content
 
 logger = logging.getLogger(__name__)
 sql_logger = logging.getLogger("journal_bot.sql")
+sql_read_logger = logging.getLogger("journal_bot.sql.read")
+sql_write_logger = logging.getLogger("journal_bot.sql.write")
+
+_WRITE_VERBS = {"insert", "update", "delete", "merge", "create", "alter", "drop", "truncate"}
+_READ_VERBS = {"select", "show", "explain", "with"}
+
+
+def sql_logger_for(statement: str) -> logging.Logger:
+    """Pick the colored SQL logger for a statement's leading verb.
+
+    Reads and writes get distinct colors; transaction control and anything
+    unrecognized stays on the neutral base logger.
+    """
+    words = statement.lstrip(" (").split(None, 1)
+    first = words[0].lower() if words else ""
+    if first in _WRITE_VERBS:
+        return sql_write_logger
+    if first in _READ_VERBS:
+        return sql_read_logger
+    return sql_logger
 
 
 def _format_sql_parameters(parameters: object) -> str:
@@ -42,7 +62,9 @@ def _log_before_cursor_execute(
     if not sql_logger.isEnabledFor(logging.DEBUG):
         return
     collapsed = " ".join(statement.split())
-    sql_logger.debug("sql=%s params=%s", collapsed, _format_sql_parameters(parameters))
+    sql_logger_for(collapsed).debug(
+        "sql=%s params=%s", collapsed, _format_sql_parameters(parameters)
+    )
 
 
 def create_engine_for_url(database_url: str, *, pool_size: int = 5) -> AsyncEngine:

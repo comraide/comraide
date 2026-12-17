@@ -6,7 +6,13 @@ from sqlalchemy.sql.expression import select
 from starlette.testclient import TestClient
 
 import journal_bot.interfaces.cli.create_admin as cli
-from journal_bot.infrastructure.persistence.models import AdminRow, EventRow, MessageRow, UserRow
+from journal_bot.infrastructure.persistence.models import (
+    AdminRow,
+    EventRow,
+    MessageRow,
+    UserFactRow,
+    UserRow,
+)
 from journal_bot.infrastructure.security import hash_password
 from journal_bot.interfaces.web.app import create_app
 
@@ -241,6 +247,36 @@ async def test_user_messages_paginated_in_historical_order(client, session_facto
 
     unknown = client.get("/api/telegram-users/999/messages")
     assert unknown.status_code == 404
+
+
+async def test_user_facts_endpoint_returns_memory(client, session_factory) -> None:
+    await seed_admin(session_factory)
+    await seed_user_with_messages(session_factory, user_id=42, message_count=1)
+    async with session_factory() as session:
+        session.add(
+            UserFactRow(user_id=42, name="location", value="Mexico"),
+        )
+        session.add(
+            UserFactRow(user_id=42, name="age", value="35"),
+        )
+        await session.commit()
+    login(client)
+
+    response = client.get("/api/telegram-users/42/facts")
+    assert response.status_code == 200
+    facts = response.json()
+    assert [(fact["name"], fact["value"]) for fact in facts] == [
+        ("age", "35"),
+        ("location", "Mexico"),
+    ]
+    assert all(fact["updated_at"] for fact in facts)
+
+    unknown = client.get("/api/telegram-users/999/facts")
+    assert unknown.status_code == 404
+
+    client.post("/api/auth/logout")
+    unauthenticated = client.get("/api/telegram-users/42/facts")
+    assert unauthenticated.status_code == 401
 
 
 async def test_static_spa_serving_and_api_404(session_factory, settings, tmp_path) -> None:

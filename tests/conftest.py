@@ -15,7 +15,7 @@ from journal_bot.infrastructure.persistence.database import (
     create_engine_for_url,
     create_session_factory,
 )
-from journal_bot.infrastructure.persistence.models import EventRow, MessageRow, UserRow
+from journal_bot.infrastructure.persistence.models import EventRow, MessageRow, UserFactRow, UserRow
 from journal_bot.interfaces.telegram.polling import build_application
 from journal_bot.shared.config import Settings
 from tests.helpers import CHAT_ID, TEST_TIMEZONE, USER_ID, FakeSender, ScriptedExtractor
@@ -146,6 +146,14 @@ async def fetch_events(session_factory: async_sessionmaker[AsyncSession]) -> lis
 async def fetch_users(session_factory: async_sessionmaker[AsyncSession]) -> list[UserRow]:
     async with session_factory() as session:
         rows = await session.scalars(select(UserRow).order_by(UserRow.telegram_user_id))
+        return list(rows.all())
+
+
+async def fetch_facts(session_factory: async_sessionmaker[AsyncSession]) -> list[UserFactRow]:
+    async with session_factory() as session:
+        rows = await session.scalars(
+            select(UserFactRow).order_by(UserFactRow.user_id, UserFactRow.name)
+        )
         return list(rows.all())
 
 

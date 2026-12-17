@@ -13,12 +13,18 @@ _CATEGORY_TAGS = {
     "journal_bot.telegram.out": "telegram-out",
     "journal_bot.llm": "llm",
     "journal_bot.sql": "sql",
+    "journal_bot.sql.read": "sql",
+    "journal_bot.sql.write": "sql",
 }
 _CATEGORY_COLORS = {
     "journal_bot.telegram.in": "36",
     "journal_bot.telegram.out": "32",
     "journal_bot.llm": "35",
-    "journal_bot.sql": "34",
+    # Transaction noise (BEGIN/COMMIT/...) is dim gray, reads are blue,
+    # data-changing statements are bright red.
+    "journal_bot.sql": "90",
+    "journal_bot.sql.read": "34",
+    "journal_bot.sql.write": "91",
 }
 _LEVEL_COLORS = {
     logging.WARNING: "33",

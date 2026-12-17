@@ -91,6 +91,10 @@ The backend follows domain-driven design as one bounded context in a hexagonal p
 
 See AGENTS.md for the enforced dependency rules.
 
+## Long-term memory
+
+Alongside events, the model extracts stable long-term facts about the user from every message — `location`, `age`, `weight`, `occupation` or any other free-form fact — stored in the `user_facts` table keyed by user and lowercase snake_case name. Every fact carries the timestamp of its last update, so time-dependent values like age remain interpretable years later. A newer message overwrites the same fact name; facts are written atomically with the interpretation, so superseded edits never corrupt memory. The user's full memory is passed to the model as context on every extraction, and the admin interface shows it in the left half of the user detail screen.
+
 ## Interface languages
 
 The bot detects the language of every processed message through the model and answers in the message language when a catalog exists for it. The stored `users.language_code` preference is filled only while empty: by the Telegram `from_user.language_code` value when present (NULL never changes anything) and by a detected non-English message language (detected English never fills, since English is the fallback anyway). `/language` shows an inline keyboard with every available locale plus an automatic option; a manual choice is never overwritten by automatic sources, and automatic resets the preference. Exact `ru` selects Russian, exact `en` selects English; absent or unsupported codes fall back to English without rewriting the stored raw value. Command responses, reports, analysis-failure messages and the LLM extraction prompt use the stored effective locale. Slash command names, tags and measurement key names stay the same in every locale.
@@ -191,7 +195,7 @@ Set `LOG_LEVEL=DEBUG` in `.env` during development. The backend then writes colo
 | `telegram-in` | cyan | every accepted inbound message, text truncated to 100 characters |
 | `llm` | magenta | model name, locale, reference datetime and truncated input text for each extraction request, plus the event count of each validated response |
 | `telegram-out` | green | every answer sent to Telegram, truncated to 100 characters |
-| `sql` | blue | every SQL statement on one line with parameter values truncated to 100 characters each |
+| `sql` | blue for SELECTs, bright red for data-changing statements, gray for transaction control | every SQL statement on one line with parameter values truncated to 100 characters each |
 
 Newlines in logged content are collapsed to single spaces. Colors are enabled automatically on a terminal, can be forced with `FORCE_COLOR=1` (useful inside `docker compose up`) and disabled with `NO_COLOR=1`. At `INFO` and above none of these entries appear; production installations must keep the default level.
 

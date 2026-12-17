@@ -1,10 +1,12 @@
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from journal_bot.domain.memory import UserFact
 
 MAX_ROOT_EVENTS = 5
 MAX_CHILD_EVENTS = 20
@@ -14,9 +16,13 @@ MAX_DATA_KEYS = 20
 MAX_DATA_DEPTH = 4
 MAX_DATA_ITEMS = 60
 MAX_DATA_STRING = 200
+MAX_FACTS_PER_MESSAGE = 10
+MAX_FACT_NAME_CHARS = 64
+MAX_FACT_VALUE_CHARS = 200
 
 _TAG_RE = re.compile(r"^\w[\w-]*$", re.UNICODE)
 _LANGUAGE_RE = re.compile(r"^[a-z]{2,3}(-[a-z]{2,8})?$")
+_FACT_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
 
 def _valid_tag(value: object) -> bool:
@@ -130,11 +136,35 @@ class ExtractedEvent(ExtractedChild):
     children: Annotated[list[ExtractedChild], Field(max_length=MAX_CHILD_EVENTS)] = []
 
 
+class ExtractedFact(StrictSchema):
+    """One stable long-term fact about the user stated in the message."""
+
+    name: str
+    value: str
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        if len(value) > MAX_FACT_NAME_CHARS or _FACT_NAME_RE.fullmatch(value) is None:
+            msg = "fact names must be lowercase snake_case words"
+            raise ValueError(msg)
+        return value
+
+    @field_validator("value")
+    @classmethod
+    def validate_value(cls, value: str) -> str:
+        if not value.strip() or len(value) > MAX_FACT_VALUE_CHARS:
+            msg = "fact values must be non-empty short strings"
+            raise ValueError(msg)
+        return value
+
+
 class ExtractionResult(StrictSchema):
-    """The model response: detected message language plus root events with one child level."""
+    """The model response: language, root events with one child level, and memory facts."""
 
     language: str
     events: Annotated[list[ExtractedEvent], Field(max_length=MAX_ROOT_EVENTS)]
+    facts: Annotated[list[ExtractedFact], Field(max_length=MAX_FACTS_PER_MESSAGE)]
 
     @field_validator("language")
     @classmethod
@@ -159,7 +189,7 @@ def validate_extraction_payload(payload: object) -> ExtractionResult:
 EXTRACTION_JSON_SCHEMA: dict[str, object] = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["language", "events"],
+    "required": ["language", "events", "facts"],
     "properties": {
         "language": {"type": "string", "maxLength": 12},
         "events": {
@@ -167,8 +197,22 @@ EXTRACTION_JSON_SCHEMA: dict[str, object] = {
             "maxItems": MAX_ROOT_EVENTS,
             "items": {"$ref": "#/$defs/root_event"},
         },
+        "facts": {
+            "type": "array",
+            "maxItems": MAX_FACTS_PER_MESSAGE,
+            "items": {"$ref": "#/$defs/fact"},
+        },
     },
     "$defs": {
+        "fact": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["name", "value"],
+            "properties": {
+                "name": {"type": "string", "maxLength": MAX_FACT_NAME_CHARS},
+                "value": {"type": "string", "maxLength": MAX_FACT_VALUE_CHARS},
+            },
+        },
         "root_event": {
             "type": "object",
             "additionalProperties": False,
@@ -217,6 +261,7 @@ class ExtractionInput:
     timezone: str
     known_tags: list[str]
     locale: str
+    memory: list[UserFact] = field(default_factory=list)
 
 
 class ExtractionError(Exception):

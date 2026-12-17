@@ -5,7 +5,13 @@ import math
 from fastapi import APIRouter, HTTPException, Query, status
 
 from journal_bot.interfaces.web.deps import AdminDep, StateDep
-from journal_bot.interfaces.web.schemas import EventOut, MessageOut, MessagePageOut, TelegramUserOut
+from journal_bot.interfaces.web.schemas import (
+    EventOut,
+    FactOut,
+    MessageOut,
+    MessagePageOut,
+    TelegramUserOut,
+)
 
 router = APIRouter(prefix="/api/telegram-users", tags=["telegram-users"])
 
@@ -24,6 +30,18 @@ async def list_telegram_users(admin: AdminDep, state: StateDep) -> list[Telegram
         )
         for row in summaries
     ]
+
+
+@router.get("/{user_id}/facts")
+async def list_user_facts(user_id: int, admin: AdminDep, state: StateDep) -> list[FactOut]:
+    async with state.uow_factory() as uow:
+        if not await uow.reporting.user_exists(user_id=user_id):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="telegram user not found",
+            )
+        facts = await uow.memory.list_facts(user_id=user_id)
+    return [FactOut(name=fact.name, value=fact.value, updated_at=fact.updated_at) for fact in facts]
 
 
 @router.get("/{user_id}/messages")

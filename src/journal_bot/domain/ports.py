@@ -17,6 +17,7 @@ from journal_bot.domain.journal import (
     OutboundObservation,
     PendingMessage,
 )
+from journal_bot.domain.memory import FactInput, UserFact
 from journal_bot.domain.reporting import (
     AdminAccount,
     ListedEvent,
@@ -108,6 +109,14 @@ class JournalRepository(Protocol):
     async def distinct_tags_since(self, *, user_id: int, since: date) -> list[str]: ...
 
 
+class MemoryRepository(Protocol):
+    """Persistence port for long-term memory facts about a user."""
+
+    async def list_facts(self, *, user_id: int) -> list[UserFact]: ...
+
+    async def upsert_facts(self, *, user_id: int, facts: list[FactInput]) -> None: ...
+
+
 class UserRepository(Protocol):
     """Persistence port for user accounts and language preferences."""
 
@@ -180,6 +189,7 @@ class UnitOfWork(Protocol):
 
     journal: JournalRepository
     users: UserRepository
+    memory: MemoryRepository
     reporting: ReportingRepository
     admins: AdminRepository
 

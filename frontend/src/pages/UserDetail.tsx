@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
-import type { EventEntry, MessagePage } from '../api';
+import type { EventEntry, MessagePage, UserFact } from '../api';
 
 function EventView({ event }: { event: EventEntry }) {
   const entries = Object.entries(event.data);
@@ -121,13 +121,57 @@ function MessageItem({
   );
 }
 
+function MemoryPanel({ facts }: { facts: UserFact[] | null }) {
+  return (
+    <section
+      aria-label="memory"
+      className="rounded border border-slate-800 bg-slate-900 px-4 py-3"
+    >
+      <h2 className="text-sm font-semibold text-slate-200">Memory</h2>
+      {facts === null ? (
+        <p className="mt-2 text-sm text-slate-500">Loading…</p>
+      ) : facts.length === 0 ? (
+        <p className="mt-2 text-sm text-slate-500">No memory facts yet.</p>
+      ) : (
+        <dl className="mt-2 space-y-2">
+          {facts.map((fact) => (
+            <div
+              key={fact.name}
+              className="rounded bg-slate-950/60 px-3 py-2 border border-slate-800/60"
+            >
+              <div className="flex items-baseline justify-between gap-2">
+                <dt className="text-xs font-medium uppercase tracking-wide text-sky-400">
+                  {fact.name}
+                </dt>
+                <span className="text-xs text-slate-500">
+                  {new Date(fact.updated_at).toLocaleDateString()}
+                </span>
+              </div>
+              <dd className="mt-0.5 text-sm text-slate-100">{fact.value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </section>
+  );
+}
+
 export function UserDetailPage() {
   const params = useParams<{ userId: string }>();
   const userId = Number(params.userId);
   const [searchParams, setSearchParams] = useSearchParams();
   const page = Math.max(1, Number(searchParams.get('page') ?? '1') || 1);
   const [data, setData] = useState<MessagePage | null>(null);
+  const [facts, setFacts] = useState<UserFact[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setFacts(null);
+    api
+      .listUserFacts(userId)
+      .then(setFacts)
+      .catch(() => setFacts([]));
+  }, [userId]);
 
   useEffect(() => {
     setData(null);
@@ -164,39 +208,49 @@ export function UserDetailPage() {
           ← all users
         </Link>
       </div>
-      {data.items.length === 0 ? (
-        <p className="text-slate-400">No messages.</p>
-      ) : (
-        <ol className="space-y-3">
-          {data.items.map((message) => (
-            <MessageItem
-              key={`${message.direction}-${message.telegram_message_id}`}
-              message={message}
-            />
-          ))}
-        </ol>
-      )}
-      {data.pages > 1 && (
-        <nav className="mt-6 flex items-center justify-center gap-4" aria-label="pagination">
-          <button
-            onClick={() => goToPage(page - 1)}
-            disabled={page <= 1}
-            className="rounded bg-slate-800 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-700 disabled:opacity-40"
-          >
-            ← Older
-          </button>
-          <span className="text-sm text-slate-400">
-            page {data.page} of {data.pages}
-          </span>
-          <button
-            onClick={() => goToPage(page + 1)}
-            disabled={page >= data.pages}
-            className="rounded bg-slate-800 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-700 disabled:opacity-40"
-          >
-            Newer →
-          </button>
-        </nav>
-      )}
+      <div className="flex flex-col gap-6 lg:flex-row">
+        <div className="lg:w-1/2 lg:shrink-0">
+          <MemoryPanel facts={facts} />
+        </div>
+        <div className="lg:w-1/2">
+          {data.items.length === 0 ? (
+            <p className="text-slate-400">No messages.</p>
+          ) : (
+            <ol className="space-y-3">
+              {data.items.map((message) => (
+                <MessageItem
+                  key={`${message.direction}-${message.telegram_message_id}`}
+                  message={message}
+                />
+              ))}
+            </ol>
+          )}
+          {data.pages > 1 && (
+            <nav
+              className="mt-6 flex items-center justify-center gap-4"
+              aria-label="pagination"
+            >
+              <button
+                onClick={() => goToPage(page - 1)}
+                disabled={page <= 1}
+                className="rounded bg-slate-800 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-700 disabled:opacity-40"
+              >
+                ← Older
+              </button>
+              <span className="text-sm text-slate-400">
+                page {data.page} of {data.pages}
+              </span>
+              <button
+                onClick={() => goToPage(page + 1)}
+                disabled={page >= data.pages}
+                className="rounded bg-slate-800 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-700 disabled:opacity-40"
+              >
+                Newer →
+              </button>
+            </nav>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

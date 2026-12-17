@@ -43,8 +43,14 @@ def root_payload(
     }
 
 
-def events_result(*roots: dict[str, object], language: str = "en") -> ExtractionResult:
-    return validate_extraction_payload({"language": language, "events": list(roots)})
+def events_result(
+    *roots: dict[str, object],
+    language: str = "en",
+    facts: list[dict[str, str]] | None = None,
+) -> ExtractionResult:
+    return validate_extraction_payload(
+        {"language": language, "events": list(roots), "facts": facts or []}
+    )
 
 
 def event_result(
@@ -53,12 +59,17 @@ def event_result(
     event_date: str | None = None,
     children: list[dict[str, object]] | None = None,
     language: str = "en",
+    facts: list[dict[str, str]] | None = None,
 ) -> ExtractionResult:
-    return events_result(root_payload(tags, data, event_date, children), language=language)
+    return events_result(
+        root_payload(tags, data, event_date, children), language=language, facts=facts
+    )
 
 
-def no_event_result(language: str = "en") -> ExtractionResult:
-    return validate_extraction_payload({"language": language, "events": []})
+def no_event_result(
+    language: str = "en", facts: list[dict[str, str]] | None = None
+) -> ExtractionResult:
+    return validate_extraction_payload({"language": language, "events": [], "facts": facts or []})
 
 
 class ScriptedExtractor:

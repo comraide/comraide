@@ -1,5 +1,6 @@
 import logging
 
+from journal_bot.infrastructure.persistence.database import sql_logger_for
 from journal_bot.shared.logformat import CategoryColorFormatter, colors_enabled, truncate_content
 
 
@@ -33,7 +34,9 @@ def test_formatter_colors_each_category_type() -> None:
         "journal_bot.telegram.in": ("telegram-in", "36"),
         "journal_bot.telegram.out": ("telegram-out", "32"),
         "journal_bot.llm": ("llm", "35"),
-        "journal_bot.sql": ("sql", "34"),
+        "journal_bot.sql": ("sql", "90"),
+        "journal_bot.sql.read": ("sql", "34"),
+        "journal_bot.sql.write": ("sql", "91"),
     }
     for name, (tag, color) in categories.items():
         line = formatter.format(make_record(name, logging.DEBUG))
@@ -54,6 +57,20 @@ def test_formatter_without_color_is_plain() -> None:
     assert "\x1b[" not in line
     assert "sql: sql=SELECT 1" in line
     assert "DEBUG" in line
+
+
+def test_sql_logger_routing_by_statement_verb() -> None:
+    assert sql_logger_for("SELECT id FROM messages").name == "journal_bot.sql.read"
+    assert sql_logger_for("  select 1").name == "journal_bot.sql.read"
+    assert sql_logger_for("WITH x AS (SELECT 1) SELECT * FROM x").name == "journal_bot.sql.read"
+    assert sql_logger_for("INSERT INTO messages VALUES (1)").name == "journal_bot.sql.write"
+    assert sql_logger_for("UPDATE messages SET body = 'x'").name == "journal_bot.sql.write"
+    assert sql_logger_for("DELETE FROM messages").name == "journal_bot.sql.write"
+    assert sql_logger_for("insert into t values (1)").name == "journal_bot.sql.write"
+    assert sql_logger_for("BEGIN").name == "journal_bot.sql"
+    assert sql_logger_for("COMMIT").name == "journal_bot.sql"
+    assert sql_logger_for("ROLLBACK").name == "journal_bot.sql"
+    assert sql_logger_for("").name == "journal_bot.sql"
 
 
 def test_colors_enabled_respects_no_color_and_force_color(monkeypatch) -> None:

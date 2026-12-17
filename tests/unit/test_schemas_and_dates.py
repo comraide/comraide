@@ -45,6 +45,7 @@ def test_hierarchical_workout_tree_validates() -> None:
                     ]
                 )
             ],
+            "facts": [],
         }
     )
     assert len(result.events) == 1
@@ -53,8 +54,47 @@ def test_hierarchical_workout_tree_validates() -> None:
     assert result.events[0].children[1].event_date is None
 
 
+def test_fact_names_must_be_lowercase_snake_case() -> None:
+    for name in ["Location", "my location", "location!", "", "1location"]:
+        with pytest.raises(ExtractionValidationError):
+            validate_extraction_payload(
+                {
+                    "language": "en",
+                    "events": [],
+                    "facts": [{"name": name, "value": "Mexico"}],
+                }
+            )
+    result = validate_extraction_payload(
+        {
+            "language": "en",
+            "events": [],
+            "facts": [{"name": "home_location", "value": "Mexico"}],
+        }
+    )
+    assert result.facts[0].name == "home_location"
+
+
+def test_fact_values_are_bounded_and_non_empty() -> None:
+    with pytest.raises(ExtractionValidationError):
+        validate_extraction_payload(
+            {"language": "en", "events": [], "facts": [{"name": "age", "value": ""}]}
+        )
+    with pytest.raises(ExtractionValidationError):
+        validate_extraction_payload(
+            {"language": "en", "events": [], "facts": [{"name": "age", "value": "x" * 201}]}
+        )
+
+
+def test_facts_are_bounded_per_message() -> None:
+    facts = [{"name": f"fact_{index}", "value": "x"} for index in range(11)]
+    with pytest.raises(ExtractionValidationError):
+        validate_extraction_payload({"language": "en", "events": [], "facts": facts})
+    result = validate_extraction_payload({"language": "en", "events": [], "facts": facts[:10]})
+    assert len(result.facts) == 10
+
+
 def test_empty_events_is_the_no_event_variant() -> None:
-    result = validate_extraction_payload({"language": "en", "events": []})
+    result = validate_extraction_payload({"language": "en", "events": [], "facts": []})
     assert result.events == []
 
 
@@ -63,6 +103,7 @@ def test_multiple_root_events_validate() -> None:
         {
             "language": "en",
             "events": [valid_root(), valid_root(tags=["food"], data={"calories_kcal": 0})],
+            "facts": [],
         }
     )
     assert len(result.events) == 2
@@ -83,27 +124,33 @@ def test_multiple_root_events_validate() -> None:
 )
 def test_invalid_tags_are_rejected(tags: list[str]) -> None:
     with pytest.raises(ExtractionValidationError):
-        validate_extraction_payload({"language": "en", "events": [valid_root(tags=tags)]})
+        validate_extraction_payload(
+            {"language": "en", "events": [valid_root(tags=tags)], "facts": []}
+        )
 
 
 def test_too_many_tags_rejected() -> None:
     with pytest.raises(ExtractionValidationError):
         validate_extraction_payload(
-            {"language": "en", "events": [valid_root(tags=["a", "b", "c", "d", "e", "f"])]}
+            {
+                "language": "en",
+                "events": [valid_root(tags=["a", "b", "c", "d", "e", "f"])],
+                "facts": [],
+            }
         )
     assert MAX_TAGS_PER_EVENT == 5
 
 
 def test_duplicate_tags_are_deduplicated() -> None:
     result = validate_extraction_payload(
-        {"language": "en", "events": [valid_root(tags=["run", "run", "run"])]}
+        {"language": "en", "events": [valid_root(tags=["run", "run", "run"])], "facts": []}
     )
     assert result.events[0].tags == ["run"]
 
 
 def test_unicode_tags_are_accepted() -> None:
     result = validate_extraction_payload(
-        {"language": "en", "events": [valid_root(tags=["прогулка", "чтение"])]}
+        {"language": "en", "events": [valid_root(tags=["прогулка", "чтение"])], "facts": []}
     )
     assert result.events[0].tags == ["прогулка", "чтение"]
 
@@ -121,12 +168,14 @@ def test_unicode_tags_are_accepted() -> None:
 )
 def test_invalid_data_objects_are_rejected(data: dict[str, object]) -> None:
     with pytest.raises(ExtractionValidationError):
-        validate_extraction_payload({"language": "en", "events": [valid_root(data=data)]})
+        validate_extraction_payload(
+            {"language": "en", "events": [valid_root(data=data)], "facts": []}
+        )
 
 
 def test_negative_numbers_are_allowed_for_temperature_like_values() -> None:
     result = validate_extraction_payload(
-        {"language": "en", "events": [valid_root(data={"temperature_c": -5})]}
+        {"language": "en", "events": [valid_root(data={"temperature_c": -5})], "facts": []}
     )
     assert result.events[0].data["temperature_c"] == -5
 
@@ -155,12 +204,16 @@ def test_children_cannot_have_children() -> None:
 def test_children_count_is_bounded() -> None:
     children = [{"tags": ["a"], "event_date": None, "data": {}}] * (MAX_CHILD_EVENTS + 1)
     with pytest.raises(ExtractionValidationError):
-        validate_extraction_payload({"language": "en", "events": [valid_root(children=children)]})
+        validate_extraction_payload(
+            {"language": "en", "events": [valid_root(children=children)], "facts": []}
+        )
 
 
 def test_unknown_keys_are_rejected() -> None:
     with pytest.raises(ExtractionValidationError):
-        validate_extraction_payload({"language": "en", "events": [valid_root(extra=1)]})
+        validate_extraction_payload(
+            {"language": "en", "events": [valid_root(extra=1)], "facts": []}
+        )
     with pytest.raises(ExtractionValidationError):
         validate_extraction_payload({"language": "en", "events": [], "extra": 1})
 
@@ -168,11 +221,11 @@ def test_unknown_keys_are_rejected() -> None:
 def test_invalid_date_strings_are_rejected() -> None:
     with pytest.raises(ExtractionValidationError):
         validate_extraction_payload(
-            {"language": "en", "events": [valid_root(event_date="not-a-date")]}
+            {"language": "en", "events": [valid_root(event_date="not-a-date")], "facts": []}
         )
     with pytest.raises(ExtractionValidationError):
         validate_extraction_payload(
-            {"language": "en", "events": [valid_root(event_date="2026-13-40")]}
+            {"language": "en", "events": [valid_root(event_date="2026-13-40")], "facts": []}
         )
 
 

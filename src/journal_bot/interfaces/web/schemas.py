@@ -47,6 +47,14 @@ class TelegramUserOut(BaseModel):
     message_count: int
 
 
+class FactOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    value: str
+    updated_at: datetime
+
+
 class EventOut(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

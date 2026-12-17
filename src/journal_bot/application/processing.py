@@ -20,6 +20,7 @@ from journal_bot.domain.extraction import (
 )
 from journal_bot.domain.journal import EventChildInput, EventInput, PendingMessage
 from journal_bot.domain.language import detected_fill_allowed, reply_locale
+from journal_bot.domain.memory import FactInput
 from journal_bot.domain.ports import EventExtractor, UnitOfWork
 from journal_bot.shared.i18n import supported_locales
 
@@ -79,12 +80,14 @@ class PendingProcessor:
                 user_id=pending.user_id,
                 since=months_before(reference_date, TAG_SUGGESTION_MONTHS),
             )
+            memory = await uow.memory.list_facts(user_id=pending.user_id)
         extraction_input = ExtractionInput(
             text=pending.body,
             reference_datetime=reference_datetime,
             timezone=pending.timezone,
             known_tags=known_tags[:TAG_SUGGESTION_LIMIT],
             locale=pending.locale,
+            memory=memory,
         )
         result = None
         failure: ExtractionError | None = None
@@ -121,6 +124,13 @@ class PendingProcessor:
             return
 
         events = [_event_input(event, reference_date) for event in result.events]
+        # Facts with duplicate names in one message: the later occurrence wins,
+        # matching the sequential upsert ordering across messages.
+        facts = list(
+            {
+                fact.name: FactInput(name=fact.name, value=fact.value) for fact in result.facts
+            }.values()
+        )
         async with self._uow_factory() as uow:
             applied = await uow.journal.apply_extraction_result(
                 chat_id=pending.chat_id,
@@ -131,6 +141,10 @@ class PendingProcessor:
             if not applied:
                 await uow.rollback()
                 return
+            if facts:
+                # Inside the conditional completion transaction: stale completions
+                # must never write memory.
+                await uow.memory.upsert_facts(user_id=pending.user_id, facts=facts)
             if detected_fill_allowed(result.language):
                 # English detection carries no information because English is the
                 # default anyway; other detected languages fill an empty preference.

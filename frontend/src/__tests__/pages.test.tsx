@@ -87,11 +87,18 @@ describe('UserDetailPage', () => {
       total: 45,
       per_page: 20,
     };
+    const factsPayload = [
+      { name: 'age', value: '35', updated_at: '2026-01-01T12:00:00Z' },
+      { name: 'location', value: 'Mexico', updated_at: '2026-01-02T12:00:00Z' },
+    ];
     const fetchMock = vi.spyOn(globalThis, 'fetch');
     fetchMock.mockImplementation((input) => {
       const url = String(input);
       if (url === '/api/auth/me') {
         return Promise.resolve(jsonResponse(adminPayload));
+      }
+      if (url === '/api/telegram-users/42/facts') {
+        return Promise.resolve(jsonResponse(factsPayload));
       }
       return Promise.resolve(jsonResponse(pagePayload));
     });
@@ -107,6 +114,13 @@ describe('UserDetailPage', () => {
     );
 
     await waitFor(() => expect(screen.getByText('I made a workout')).toBeInTheDocument());
+
+    // the memory panel lists the long-term facts with their values
+    const memoryPanel = await screen.findByLabelText('memory');
+    expect(memoryPanel).toHaveTextContent('location');
+    expect(memoryPanel).toHaveTextContent('Mexico');
+    expect(memoryPanel).toHaveTextContent('age');
+    expect(memoryPanel).toHaveTextContent('35');
 
     // events are hidden by default behind the toggle button
     expect(screen.queryByText('reps')).not.toBeInTheDocument();
@@ -154,6 +168,9 @@ describe('UserDetailPage', () => {
       const url = String(input);
       if (url === '/api/auth/me') {
         return Promise.resolve(jsonResponse(adminPayload));
+      }
+      if (url === '/api/telegram-users/42/facts') {
+        return Promise.resolve(jsonResponse([]));
       }
       return Promise.resolve(jsonResponse(pagePayload));
     });
@@ -213,6 +230,9 @@ describe('UserDetailPage', () => {
       const url = String(input);
       if (url === '/api/auth/me') {
         return Promise.resolve(jsonResponse(adminPayload));
+      }
+      if (url === '/api/telegram-users/42/facts') {
+        return Promise.resolve(jsonResponse([]));
       }
       return Promise.resolve(jsonResponse(pagePayload));
     });

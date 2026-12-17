@@ -91,6 +91,23 @@ class AdminRow(Base):
     )
 
 
+class UserFactRow(Base):
+    __tablename__ = "user_facts"
+
+    user_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("users.telegram_user_id", ondelete="RESTRICT"),
+        primary_key=True,
+    )
+    name: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=text("now()"),
+    )
+
+
 class EventRow(Base):
     __tablename__ = "events"
 

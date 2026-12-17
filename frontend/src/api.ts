@@ -49,6 +49,12 @@ export interface TelegramUser {
   message_count: number;
 }
 
+export interface UserFact {
+  name: string;
+  value: string;
+  updated_at: string;
+}
+
 export interface EventEntry {
   id: number;
   parent_id: number | null;
@@ -86,6 +92,8 @@ export const api = {
   resetPassword: (id: number, password: string) =>
     request<void>(`/api/admins/${id}/password`, { method: 'POST', body: { password } }),
   listTelegramUsers: () => request<TelegramUser[]>('/api/telegram-users'),
+  listUserFacts: (userId: number) =>
+    request<UserFact[]>(`/api/telegram-users/${userId}/facts`),
   listUserMessages: (userId: number, page: number) =>
     request<MessagePage>(`/api/telegram-users/${userId}/messages?page=${page}`),
 };

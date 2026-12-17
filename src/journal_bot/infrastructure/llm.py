@@ -61,6 +61,14 @@ class OpenAIEventExtractor:
             "reference_datetime": extraction_input.reference_datetime.isoformat(),
             "timezone": extraction_input.timezone,
             "known_tags": extraction_input.known_tags,
+            "memory": [
+                {
+                    "name": fact.name,
+                    "value": fact.value,
+                    "updated_at": fact.updated_at.date().isoformat(),
+                }
+                for fact in extraction_input.memory
+            ],
         }
         if self._structured_output:
             json_schema: ResponseFormatJSONSchema = {
@@ -116,5 +124,5 @@ class OpenAIEventExtractor:
             result = validate_extraction_payload(payload)
         except ExtractionValidationError as exc:
             raise ExtractionError("model_invalid_schema", retryable=False) from exc
-        llm_logger.debug("llm response events=%s", len(result.events))
+        llm_logger.debug("llm response events=%s facts=%s", len(result.events), len(result.facts))
         return result
