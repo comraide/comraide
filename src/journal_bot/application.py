@@ -1,3 +1,4 @@
+import logging
 from datetime import UTC, datetime
 
 from aiogram.enums import ChatType
@@ -5,9 +6,12 @@ from aiogram.types import Update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from journal_bot.commands import command_response
+from journal_bot.logformat import truncate_content
 from journal_bot.persistence import InboundObservation, upsert_inbound
 from journal_bot.processing import PendingProcessor
 from journal_bot.telegram_io import ReplyService
+
+telegram_in = logging.getLogger("journal_bot.telegram.in")
 
 
 def _message_datetime(value: int | datetime) -> datetime:
@@ -81,6 +85,14 @@ class JournalApplication:
         )
         if observation is None:
             return
+
+        telegram_in.debug(
+            "message received user_id=%s message_id=%s edited=%s text=\"%s\"",
+            observation.user_id,
+            observation.telegram_message_id,
+            update.edited_message is not None,
+            truncate_content(observation.body),
+        )
 
         async with self._session_factory() as session:
             result = await upsert_inbound(session, observation)

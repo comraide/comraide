@@ -8,9 +8,11 @@ from aiogram.exceptions import TelegramAPIError
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from journal_bot.logformat import truncate_content
 from journal_bot.persistence import OutboundObservation, record_outbound
 
-logger = logging.getLogger(__name__)
+logger       = logging.getLogger(__name__)
+telegram_out = logging.getLogger("journal_bot.telegram.out")
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +74,12 @@ class ReplyService:
         except TelegramSendError:
             logger.warning("telegram reply send failed")
             return False
+        telegram_out.debug(
+            "answer sent user_id=%s chat_id=%s text=\"%s\"",
+            user_id,
+            chat_id,
+            truncate_content(sent.body),
+        )
         try:
             async with self._session_factory() as session:
                 await record_outbound(

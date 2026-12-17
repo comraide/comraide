@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from journal_bot.application import JournalApplication
 from journal_bot.config import Settings, get_settings
 from journal_bot.extraction import EventExtractor, OpenAIEventExtractor
+from journal_bot.logformat import CategoryColorFormatter, colors_enabled
 from journal_bot.persistence import create_engine_for_url, create_session_factory
 from journal_bot.processing import PendingProcessor
 from journal_bot.telegram_io import AiogramTelegramSender, ReplyService, TelegramSender
@@ -23,7 +24,9 @@ logger = logging.getLogger(__name__)
 
 
 def configure_logging(level: str) -> None:
-    logging.basicConfig(level=level, format="%(levelname)s %(name)s: %(message)s")
+    handler = logging.StreamHandler()
+    handler.setFormatter(CategoryColorFormatter(use_color=colors_enabled(handler.stream)))
+    logging.basicConfig(level=level, handlers=[handler], force=True)
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
     logging.getLogger("openai").setLevel(logging.WARNING)

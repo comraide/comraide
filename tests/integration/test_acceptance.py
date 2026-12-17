@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from datetime import date, timedelta
 
 import pytest
@@ -1074,3 +1075,58 @@ async def test_concurrent_duplicate_intake_commits_one_row(session_factory) -> N
     assert len(rows) == 1
     assert rows[0].body == "Ran 5 km"
     assert [user.telegram_user_id for user in users] == [USER_ID]
+
+
+async def test_debug_logging_emits_truncated_colored_categories(
+    application, sender, extractor, caplog
+) -> None:
+    long_text = "x" * 250
+    extractor.when(long_text, event_result("journal", {}))
+    with caplog.at_level(logging.DEBUG):
+        await application.handle_update(
+            make_update(
+                update_id  = 1,
+                message_id = 1,
+                text       = long_text,
+                sent_at    = utc_datetime(2026, 1, 1),
+            )
+        )
+
+    inbound = [r for r in caplog.records if r.name == "journal_bot.telegram.in"]
+    assert len(inbound) == 1
+    inbound_message = inbound[0].getMessage()
+    assert "message received" in inbound_message
+    assert "edited=False" in inbound_message
+    assert "x" * 100 + "..." in inbound_message
+    assert "x" * 101 not in inbound_message
+
+    outbound = [r for r in caplog.records if r.name == "journal_bot.telegram.out"]
+    assert len(outbound) == 1
+    assert "answer sent" in outbound[0].getMessage()
+
+    sql = [r for r in caplog.records if r.name == "journal_bot.sql"]
+    assert sql
+    assert any("INSERT INTO messages" in r.getMessage() for r in sql)
+    assert any("params=" in r.getMessage() for r in sql)
+
+
+async def test_info_level_does_not_emit_content_entries(
+    application, sender, extractor, caplog
+) -> None:
+    extractor.when("Ran 5 km", event_result("activity", {"kind": "running"}))
+    with caplog.at_level(logging.INFO):
+        await application.handle_update(
+            make_update(
+                update_id  = 1,
+                message_id = 1,
+                text       = "Ran 5 km",
+                sent_at    = utc_datetime(2026, 1, 1),
+            )
+        )
+
+    content_loggers = {
+        "journal_bot.telegram.in",
+        "journal_bot.telegram.out",
+        "journal_bot.sql",
+    }
+    assert not [r for r in caplog.records if r.name in content_loggers]

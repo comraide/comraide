@@ -1,4 +1,5 @@
 import json
+import logging
 from dataclasses import dataclass
 from datetime import date
 from typing import Protocol, cast
@@ -20,8 +21,11 @@ from journal_bot.extraction_schemas import (
     validate_extraction_payload,
 )
 from journal_bot.i18n import catalog_text
+from journal_bot.logformat import truncate_content
 
 MAX_MODEL_OUTPUT_CHARS = 20000
+
+llm_logger = logging.getLogger("journal_bot.llm")
 
 EXTRACTION_JSON_SCHEMA: dict[str, object] = {
     "type": "object",
@@ -108,6 +112,13 @@ class OpenAIEventExtractor:
         else:
             response_format = cast(ResponseFormat, {"type": "json_object"})
         system_prompt = catalog_text(extraction_input.locale, "llm.extraction.system")
+        llm_logger.debug(
+            "llm request model=%s locale=%s reference_date=%s text=\"%s\"",
+            self._model,
+            extraction_input.locale,
+            extraction_input.reference_date.isoformat(),
+            truncate_content(extraction_input.text),
+        )
         try:
             completion = await self._client.chat.completions.create(
                 model                 = self._model,
@@ -139,6 +150,12 @@ class OpenAIEventExtractor:
         except RecursionError as exc:
             raise ExtractionError("model_invalid_schema", retryable=False) from exc
         try:
-            return validate_extraction_payload(payload)
+            result = validate_extraction_payload(payload)
         except ExtractionValidationError as exc:
             raise ExtractionError("model_invalid_schema", retryable=False) from exc
+        llm_logger.debug(
+            "llm response event_type=%s event_date=%s",
+            result.event_type,
+            result.event_date,
+        )
+        return result

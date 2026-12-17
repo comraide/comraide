@@ -121,12 +121,26 @@ docker compose exec -T db psql -v ON_ERROR_STOP=1 -U journal -d journal_restore 
 
 After verifying the restored copy, the operator decides whether to switch. These commands do not delete the working database.
 
+## Development logging
+
+Set `LOG_LEVEL=DEBUG` in `.env` during development. The backend then writes color-coded entries to the terminal:
+
+| Category | Color | Content |
+|---|---|---|
+| `telegram-in` | cyan | every accepted inbound message, text truncated to 100 characters |
+| `llm` | magenta | model name, locale, reference date and truncated input text for each extraction request, plus the validated event type/date of each response |
+| `telegram-out` | green | every answer sent to Telegram, truncated to 100 characters |
+| `sql` | blue | every SQL statement on one line with parameter values truncated to 100 characters each |
+
+Newlines in logged content are collapsed to single spaces. Colors are enabled automatically on a terminal, can be forced with `FORCE_COLOR=1` (useful inside `docker compose up`) and disabled with `NO_COLOR=1`. At `INFO` and above none of these entries appear; production installations must keep the default level.
+
 ## Privacy and data flows
 
 - Telegram receives messages and replies as part of normal Telegram Bot API operation.
 - The configured model endpoint receives the locale-selected system instruction, synthetic examples, the current message text, original local reference date and IANA timezone. Telegram identifiers, neighboring messages, SQL and database credentials are not included in the request.
 - This installation's PostgreSQL database stores Telegram user IDs, raw interface language codes when Telegram provides them, the full source text of inbound messages and successful replies, status, type, event date and JSONB.
-- Logs must not contain message text, prompts, model responses, SQL values, secrets or token-bearing URLs. HTTP and SQL logging are set to non-verbose levels.
+- At the default `INFO` log level, logs never contain message text, prompts, model responses, SQL statements, secrets or token-bearing URLs. Third-party HTTP and SQL loggers are pinned to non-verbose levels.
+- `LOG_LEVEL=DEBUG` is a development mode: it emits color-coded entries for received messages, LLM requests, sent answers and all SQL statements including parameter values. Content is single-lined and truncated to 100 characters, but it is still journal content - never enable DEBUG on a production installation or share DEBUG logs.
 - There is no telemetry, web panel or unrequested outbound integration. This README makes no encryption claims.
 
 ## Reply delivery and failures
