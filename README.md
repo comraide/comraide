@@ -1,12 +1,12 @@
 # Personal Telegram journal
 
-A self-hosted bot for one owner. It stores private-chat text messages in PostgreSQL, analyzes each message independently through a configured OpenAI-compatible endpoint and returns short confirmations, record lists and simple totals.
+A self-hosted bot for private-chat users. It stores each user's text messages in PostgreSQL, analyzes each message independently through a configured OpenAI-compatible endpoint and returns short confirmations, per-user record lists and simple totals.
 
-The main architectural constraint is that one Telegram message occupies exactly one row in `messages`. The event type, local date and JSONB object live in the same row. There are no event tables, sessions, relationships, Redis, web panel, plugins or autonomous agents.
+The main architectural constraint is that one Telegram message occupies exactly one row in `messages`. The event type, local date and JSONB object live in the same row. Every transcript row references one row in `users`. There are no event tables, sessions, relationships between messages, Redis, web panel, plugins or autonomous agents.
 
 ## Operator quick start
 
-You need Docker with Docker Compose v2, a Telegram bot token, the owner's numeric Telegram ID and an accessible OpenAI-compatible endpoint.
+You need Docker with Docker Compose v2, a Telegram bot token and an accessible OpenAI-compatible endpoint. Numeric Telegram user IDs are needed only if you want to restrict access.
 
 1. Copy the environment example and fill in every value:
 
@@ -19,13 +19,20 @@ You need Docker with Docker Compose v2, a Telegram bot token, the owner's numeri
    | Variable | Meaning |
    |---|---|
    | `TELEGRAM_BOT_TOKEN` | token from BotFather |
-   | `OWNER_USER_ID` | owner's numeric Telegram ID; messages from other people and groups are ignored |
    | `DATABASE_URL` | PostgreSQL URL for running outside Compose; inside Compose it is overridden automatically |
    | `POSTGRES_PASSWORD` | container database password; use letters and digits that do not need URL escaping |
    | `TIMEZONE` | IANA zone, for example `Europe/Moscow` |
    | `OPENAI_BASE_URL` | explicit http/https endpoint, for example `https://api.openai.com/v1` or a local compatible server; do not embed a username or password in the URL |
    | `OPENAI_API_KEY` | key required by the selected endpoint; use the value required by a local server |
    | `OPENAI_MODEL` | model name |
+
+   Optional access control:
+
+   | Variable | Meaning |
+   |---|---|
+   | `ALLOWED_USER_IDS` | comma-separated numeric Telegram user IDs allowed to use the bot; unset or empty means every private-chat user is accepted; changes apply when the bot process starts |
+
+   Configuration migration note: the former `OWNER_USER_ID` variable is no longer read. Before upgrading an existing installation, copy the desired IDs to `ALLOWED_USER_IDS`; otherwise the new unrestricted-empty behavior applies.
 
    For a local endpoint without JSON Schema support, set `OPENAI_STRUCTURED_OUTPUT=false`; the request then uses a plain JSON object while strict local Pydantic validation still applies. Request time, output size and retry count are bounded by `OPENAI_TIMEOUT_SECONDS`, `OPENAI_MAX_OUTPUT_TOKENS` and `EXTRACTION_MAX_RETRIES`.
 
@@ -38,12 +45,15 @@ You need Docker with Docker Compose v2, a Telegram bot token, the owner's numeri
 
    Compose starts PostgreSQL without publishing its port, waits for readiness, applies migrations once in the `migrate` service and starts the bot's long polling loop. Stop it with `Ctrl+C` or `docker compose down`; the `postgres_data` volume is retained.
 
+   Existing installations are migrated without dropping transcript rows: the `users` backfill uses the private chat ID as the Telegram user ID, which is how Telegram represents user-bot private chats. Create and verify a backup before upgrading, as with any schema migration.
+
 3. In Telegram send `/start`, then send the test message `Started a workout`. The bot should reply with a short confirmation.
 
 ## What the bot does
 
-- Accepts only text messages and edits (`message`, `edited_message`) from the configured owner in a private chat. Other users, groups and non-text updates are not stored and are not sent to the model.
-- Stores every inbound owner text, including commands and questions, plus successfully sent text replies. Editing replaces the interpretation in the same row. Deleting a Telegram message does not delete the local copy.
+- Accepts only text messages and edits (`message`, `edited_message`) from accepted users in private chats. When `ALLOWED_USER_IDS` is set, unlisted users are ignored before storage, inference or replies. Groups and non-text updates are always ignored.
+- Creates one `users` row for each accepted Telegram user and keeps `/list`, `/stats` and `/retry` isolated per user.
+- Stores every accepted inbound text, including commands and questions, plus successfully sent text replies. Editing replaces the interpretation in the same row. Deleting a Telegram message does not delete the local copy.
 - Analyzes free-form messages independently, without neighboring context. Commands are handled only by code.
 - After a successful write it replies, for example: `Saved: run | 5 km | 27 min`. After an edit the reply may start with `Updated:`.
 - If analysis fails, the text remains in the database with status `failed`. `/retry`, sent as a reply to your unanalyzed message, queues the same row again.
@@ -56,7 +66,7 @@ First-version types are `workout`, `activity`, `food` and `journal`. Finance is 
 - `/start`, `/help` - instructions, examples and a brief description of data processing.
 - `/list <type> <from> <to>` - up to 10 latest source records and the total number of matches. Both dates are inclusive. Example: `/list activity 2026-10-01 2026-12-31`.
 - `/stats <type> <from> <to>` - record count. For `activity` it also sums explicitly stated distance and duration, for `food` explicitly stated kcal, and for `workout` it counts start markers. Example: `/stats activity 2026-10-01 2026-12-31`.
-- `/retry` - only as a reply to your own message whose analysis failed.
+- `/retry` - only as a reply to the requesting user's own message whose analysis failed.
 
 ## Manual MVP verification
 
@@ -66,6 +76,7 @@ First-version types are `workout`, `activity`, `food` and `journal`. Finance is 
 4. Break analysis temporarily with an unavailable endpoint or reproduce a model error on a staging deployment, then send `/retry` as a reply to the unanalyzed message.
 5. Send the question `How much did I run in November?` and verify that it is stored in the archive but does not change `/stats`.
 6. Restart the bot container while the model is delayed: the pending record should be picked up after startup.
+7. If several users are allowed, send distinct activity notes from two accounts and verify that each account's `/list` and `/stats` show only its own records.
 
 ## Development and quality checks
 
@@ -76,7 +87,7 @@ You need Python 3.13, uv and PostgreSQL 18. Local integration tests use the sepa
 | `make setup` | install Python dependencies from committed `uv.lock` without updating versions |
 | `make migrate` | apply migrations to `DATABASE_URL` from the environment or `.env` |
 | `make test` | run deterministic unit and PostgreSQL integration tests |
-| `make check` | read-only format check, Ruff, strict mypy, tests with branch coverage at least 80% and `alembic check` on a disposable database |
+| `make check` | Ruff lint, strict mypy, tests with branch coverage at least 80% and `alembic check` on a disposable database |
 | `make security` | pip-audit against dependencies exported from the lockfile plus Gitleaks |
 | `make eval` | explicit opt-in synthetic evaluation through the live configured model |
 | `docker compose up --build` | start the DB, wait for readiness, migrate once and start the bot |
@@ -84,7 +95,7 @@ You need Python 3.13, uv and PostgreSQL 18. Local integration tests use the sepa
 `make eval` may make paid requests to the selected endpoint and does not run in CI. Normal tests use fake Telegram/model transports; development and CI do not need real keys.
 
 Lint exceptions are limited: `S101` is allowed only in `tests/**`, where `assert` is the standard pytest mechanism.
- Project-controlled documentation, examples, comments, prompts and user-facing copy are English-only.
+Project-controlled documentation, examples, comments, prompts and user-facing copy are English-only.
 
 ## Backup and restore
 
@@ -108,7 +119,7 @@ After verifying the restored copy, the operator decides whether to switch. These
 
 - Telegram receives messages and replies as part of normal Telegram Bot API operation.
 - The configured model endpoint receives the system instruction, synthetic examples, the current message text, original local reference date and IANA timezone. Telegram identifiers, neighboring messages, SQL and database credentials are not included in the request.
-- This installation's PostgreSQL database stores the full source text of inbound messages and successful replies, status, type, event date and JSONB.
+- This installation's PostgreSQL database stores Telegram user IDs, the full source text of inbound messages and successful replies, status, type, event date and JSONB.
 - Logs must not contain message text, prompts, model responses, SQL values, secrets or token-bearing URLs. HTTP and SQL logging are set to non-verbose levels.
 - There is no telemetry, web panel or unrequested outbound integration. This README makes no encryption claims.
 

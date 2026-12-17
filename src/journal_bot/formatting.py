@@ -41,7 +41,7 @@ def _duration(value: object) -> str | None:
 def summarize_event(event_type: str, data: Mapping[str, object]) -> str:
     parts: list[str] = []
     if event_type == "workout":
-        phase = data.get("phase")
+        phase    = data.get("phase")
         exercise = data.get("exercise")
         if isinstance(exercise, str):
             parts.append(exercise)
@@ -62,7 +62,7 @@ def summarize_event(event_type: str, data: Mapping[str, object]) -> str:
             "swimming": "swimming",
             "other": "activity",
         }
-        kind = data.get("kind")
+        kind       = data.get("kind")
         parts.append(kind_names.get(kind if isinstance(kind, str) else "", "activity"))
         phase = data.get("phase")
         if phase == "start":
@@ -90,7 +90,7 @@ def summarize_event(event_type: str, data: Mapping[str, object]) -> str:
         if not parts:
             parts.append("food")
     elif event_type == "journal":
-        tags = data.get("tags")
+        tags    = data.get("tags")
         details = data.get("details")
         if isinstance(tags, list) and tags:
             parts.append("tags: " + ", ".join(str(tag) for tag in tags[:4]))

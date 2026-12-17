@@ -11,12 +11,12 @@ from journal_bot.extraction import ExtractionError, ExtractionInput, OpenAIEvent
 
 def make_extractor(*, structured_output: bool = True) -> OpenAIEventExtractor:
     return OpenAIEventExtractor(
-        base_url="http://model.invalid/v1",
-        api_key="test-key",
-        model="test-model",
-        timeout_seconds=1,
-        max_output_tokens=500,
-        structured_output=structured_output,
+        base_url          = "http://model.invalid/v1",
+        api_key           = "test-key",
+        model             = "test-model",
+        timeout_seconds   = 1,
+        max_output_tokens = 500,
+        structured_output = structured_output,
     )
 
 
@@ -31,7 +31,7 @@ def extraction_input(text: str = "text") -> ExtractionInput:
 @pytest.mark.asyncio
 async def test_mocked_valid_response_validates_pipeline(monkeypatch: pytest.MonkeyPatch) -> None:
     extractor = make_extractor()
-    payload = {
+    payload   = {
         "event_type": "activity",
         "event_date": None,
         "data": {"kind": "running", "distance_m": 5000},
@@ -46,7 +46,7 @@ async def test_mocked_valid_response_validates_pipeline(monkeypatch: pytest.Monk
     result = await extractor.extract(extraction_input("Ran 5 km"))
 
     assert result.event_type == "activity"
-    messages = captured["messages"]
+    messages     = captured["messages"]
     user_payload = json.loads(messages[1]["content"])
     assert user_payload == {
         "text": "Ran 5 km",
@@ -75,7 +75,7 @@ async def test_mocked_malformed_json_is_rejected_without_best_effort(
 @pytest.mark.asyncio
 async def test_mocked_unknown_schema_keys_are_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
     extractor = make_extractor()
-    payload = {"event_type": "food", "event_date": None, "data": {"calories_kcal": 1}, "extra": 1}
+    payload   = {"event_type": "food", "event_date": None, "data": {"calories_kcal": 1}, "extra": 1}
 
     async def fake_create(**kwargs: object) -> object:
         return completion_with_content(json.dumps(payload))
@@ -89,7 +89,7 @@ async def test_mocked_unknown_schema_keys_are_rejected(monkeypatch: pytest.Monke
 @pytest.mark.asyncio
 async def test_timeout_is_reported_as_retryable(monkeypatch: pytest.MonkeyPatch) -> None:
     extractor = make_extractor()
-    request = httpx.Request("POST", "http://model.invalid/v1/chat/completions")
+    request   = httpx.Request("POST", "http://model.invalid/v1/chat/completions")
 
     async def fake_create(**kwargs: object) -> object:
         raise APITimeoutError(request)
@@ -106,7 +106,7 @@ async def test_excessively_nested_json_is_rejected_without_crashing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     extractor = make_extractor()
-    nested = "[" * 2000 + "0" + "]" * 2000
+    nested    = "[" * 2000 + "0" + "]" * 2000
 
     async def fake_create(**kwargs: object) -> object:
         return completion_with_content(nested)

@@ -16,8 +16,8 @@ logger = logging.getLogger(__name__)
 @dataclass(frozen=True, slots=True)
 class SentMessageInfo:
     telegram_message_id: int
-    sent_at: datetime
-    body: str
+    sent_at:             datetime
+    body:                str
 
 
 class TelegramSender(Protocol):
@@ -42,9 +42,9 @@ class AiogramTelegramSender:
         if sent_at.tzinfo is None:
             sent_at = sent_at.replace(tzinfo=UTC)
         return SentMessageInfo(
-            telegram_message_id=message.message_id,
-            sent_at=sent_at,
-            body=message.text or text,
+            telegram_message_id = message.message_id,
+            sent_at             = sent_at,
+            body                = message.text or text,
         )
 
 
@@ -52,15 +52,21 @@ class ReplyService:
     def __init__(
         self,
         *,
-        sender: TelegramSender,
+        sender:          TelegramSender,
         session_factory: async_sessionmaker[AsyncSession],
-        timezone: str,
+        timezone:        str,
     ) -> None:
-        self._sender = sender
+        self._sender          = sender
         self._session_factory = session_factory
-        self._timezone = timezone
+        self._timezone        = timezone
 
-    async def send_and_record(self, *, chat_id: int, text: str) -> bool:
+    async def send_and_record(
+        self,
+        *,
+        chat_id: int,
+        user_id: int,
+        text:    str,
+    ) -> bool:
         try:
             sent = await self._sender.send_message(chat_id=chat_id, text=text)
         except TelegramSendError:
@@ -71,11 +77,12 @@ class ReplyService:
                 await record_outbound(
                     session,
                     OutboundObservation(
-                        chat_id=chat_id,
-                        telegram_message_id=sent.telegram_message_id,
-                        body=sent.body,
-                        sent_at=sent.sent_at,
-                        timezone=self._timezone,
+                        chat_id             = chat_id,
+                        user_id             = user_id,
+                        telegram_message_id = sent.telegram_message_id,
+                        body                = sent.body,
+                        sent_at             = sent.sent_at,
+                        timezone            = self._timezone,
                     ),
                 )
                 await session.commit()

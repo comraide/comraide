@@ -19,15 +19,15 @@ def test_food_zero_calories_is_rendered() -> None:
 
 
 def test_stats_formatting_for_food_coverage() -> None:
-    summary = StatsSummary(
-        count=2,
-        distance_m_total=Decimal(0),
-        distance_m_count=0,
-        duration_s_total=Decimal(0),
-        duration_s_count=0,
-        calories_kcal_total=Decimal(540),
-        calories_kcal_count=1,
-        workout_start_count=0,
+    summary  = StatsSummary(
+        count               = 2,
+        distance_m_total    = Decimal(0),
+        distance_m_count    = 0,
+        duration_s_total    = Decimal(0),
+        duration_s_count    = 0,
+        calories_kcal_total = Decimal(540),
+        calories_kcal_count = 1,
+        workout_start_count = 0,
     )
     rendered = format_stats("food", summary)
     assert "Records: 2" in rendered

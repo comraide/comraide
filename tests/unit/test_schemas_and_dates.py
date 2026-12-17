@@ -52,7 +52,7 @@ def test_no_event_variant_requires_nulls_and_empty_data() -> None:
 
 
 def test_explicit_zero_calories_is_distinct_from_absent_value() -> None:
-    zero = validate_extraction_payload(
+    zero   = validate_extraction_payload(
         {"event_type": "food", "event_date": None, "data": {"calories_kcal": 0}}
     )
     absent = validate_extraction_payload(

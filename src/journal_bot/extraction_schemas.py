@@ -12,7 +12,7 @@ from pydantic import (
     model_validator,
 )
 
-MAX_TEXT_ITEMS = 20
+MAX_TEXT_ITEMS   = 20
 MAX_STRING_CHARS = 200
 
 
@@ -27,8 +27,9 @@ def _finite_non_negative_number(value: object) -> object:
 
 
 NonNegativeNumber = Annotated[int | float, BeforeValidator(_finite_non_negative_number)]
-PositiveCount = Annotated[StrictInt, Field(gt=0, le=10000)]
-ShortText = Annotated[str, Field(min_length=1, max_length=MAX_STRING_CHARS)]
+PositiveCount     = Annotated[StrictInt, Field(gt=0, le=10000)]
+ShortText         = Annotated[str, Field(min_length=1, max_length=MAX_STRING_CHARS)]
+WorkoutPhase      = Literal["start", "end"]
 
 
 class StrictSchema(BaseModel):
@@ -37,7 +38,7 @@ class StrictSchema(BaseModel):
 
 class WorkoutSet(StrictSchema):
     weight_kg: NonNegativeNumber | None = None
-    reps: PositiveCount
+    reps:      PositiveCount
 
     @model_validator(mode="after")
     def validate_set(self) -> "WorkoutSet":
@@ -46,10 +47,13 @@ class WorkoutSet(StrictSchema):
         return self
 
 
+WorkoutSets = Annotated[list[WorkoutSet], Field(min_length=1, max_length=MAX_TEXT_ITEMS)]
+
+
 class WorkoutData(StrictSchema):
-    phase: Literal["start", "end"] | None = None
-    exercise: ShortText | None = None
-    sets: Annotated[list[WorkoutSet], Field(min_length=1, max_length=MAX_TEXT_ITEMS)] | None = None
+    phase:    WorkoutPhase | None = None
+    exercise: ShortText | None    = None
+    sets:     WorkoutSets | None  = None
 
     @model_validator(mode="after")
     def validate_content(self) -> "WorkoutData":
@@ -59,10 +63,10 @@ class WorkoutData(StrictSchema):
 
 
 class ActivityData(StrictSchema):
-    kind: Literal["walking", "running", "cycling", "swimming", "other"] | None = None
-    phase: Literal["start", "end"] | None = None
-    distance_m: NonNegativeNumber | None = None
-    duration_s: NonNegativeNumber | None = None
+    kind:       Literal["walking", "running", "cycling", "swimming", "other"] | None = None
+    phase:      Literal["start", "end"] | None                                       = None
+    distance_m: NonNegativeNumber | None                                             = None
+    duration_s: NonNegativeNumber | None                                             = None
 
     @model_validator(mode="after")
     def validate_content(self) -> "ActivityData":
@@ -77,13 +81,16 @@ class ActivityData(StrictSchema):
 
 
 class FoodItem(StrictSchema):
-    name: ShortText
-    count: PositiveCount | None = None
+    name:     ShortText
+    count:    PositiveCount | None     = None
     weight_g: NonNegativeNumber | None = None
 
 
+FoodItems = Annotated[list[FoodItem], Field(min_length=1, max_length=MAX_TEXT_ITEMS)]
+
+
 class FoodData(StrictSchema):
-    items: Annotated[list[FoodItem], Field(min_length=1, max_length=MAX_TEXT_ITEMS)] | None = None
+    items:         FoodItems | None         = None
     calories_kcal: NonNegativeNumber | None = None
 
     @model_validator(mode="after")
@@ -94,38 +101,38 @@ class FoodData(StrictSchema):
 
 
 class JournalData(StrictSchema):
-    tags: Annotated[list[ShortText], Field(max_length=10)] | None = None
+    tags:    Annotated[list[ShortText], Field(max_length=10)] | None = None
     details: Annotated[list[ShortText], Field(max_length=10)] | None = None
 
 
 class WorkoutEvent(StrictSchema):
     event_type: Literal["workout"]
     event_date: date | None
-    data: WorkoutData
+    data:       WorkoutData
 
 
 class ActivityEvent(StrictSchema):
     event_type: Literal["activity"]
     event_date: date | None
-    data: ActivityData
+    data:       ActivityData
 
 
 class FoodEvent(StrictSchema):
     event_type: Literal["food"]
     event_date: date | None
-    data: FoodData
+    data:       FoodData
 
 
 class JournalEvent(StrictSchema):
     event_type: Literal["journal"]
     event_date: date | None
-    data: JournalData
+    data:       JournalData
 
 
 class NoEvent(StrictSchema):
     event_type: None
     event_date: None
-    data: dict[str, object]
+    data:       dict[str, object]
 
     @field_validator("data")
     @classmethod

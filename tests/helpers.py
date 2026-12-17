@@ -8,8 +8,8 @@ from journal_bot.extraction import ExtractionError, ExtractionInput
 from journal_bot.extraction_schemas import ExtractionResult, validate_extraction_payload
 from journal_bot.telegram_io import SentMessageInfo, TelegramSendError
 
-OWNER_ID = 42
-CHAT_ID = 42
+USER_ID       = 42
+CHAT_ID       = 42
 TEST_TIMEZONE = "UTC"
 
 type ExtractorAction = (
@@ -19,8 +19,8 @@ type ExtractorAction = (
 
 def event_result(
     event_type: str,
-    data: dict[str, object],
-    event_date: str | None = None,
+    data:       dict[str, object],
+    event_date: str | None        = None,
 ) -> ExtractionResult:
     return validate_extraction_payload(
         {"event_type": event_type, "event_date": event_date, "data": data}
@@ -33,11 +33,11 @@ def no_event_result() -> ExtractionResult:
 
 class ScriptedExtractor:
     def __init__(self) -> None:
-        self.calls: list[ExtractionInput] = []
+        self.calls:   list[ExtractionInput]                   = []
         self._routes: list[tuple[str, list[ExtractorAction]]] = []
 
     def when(self, text_fragment: str, action: ExtractorAction | list[ExtractorAction]) -> None:
-        actions = action if isinstance(action, list) else [action]
+        actions      = action if isinstance(action, list) else [action]
         self._routes = [route for route in self._routes if route[0] != text_fragment]
         self._routes.append((text_fragment, list(actions)))
 
@@ -62,10 +62,10 @@ class ScriptedExtractor:
 
 class FakeSender:
     def __init__(self) -> None:
-        self.sent_texts: list[str] = []
+        self.sent_texts:    list[str] = []
         self.sent_chat_ids: list[int] = []
         self.fail_next = False
-        self._next_id = 10000
+        self._next_id  = 10000
 
     async def send_message(self, *, chat_id: int, text: str) -> SentMessageInfo:
         if self.fail_next:
@@ -76,67 +76,67 @@ class FakeSender:
         self._next_id += 1
         sent_at = datetime(2026, 1, 1, tzinfo=UTC) + timedelta(seconds=self._next_id)
         return SentMessageInfo(
-            telegram_message_id=self._next_id,
-            sent_at=sent_at,
-            body=text,
+            telegram_message_id = self._next_id,
+            sent_at             = sent_at,
+            body                = text,
         )
 
 
 def make_telegram_message(
     *,
-    message_id: int,
-    text: str,
-    sent_at: datetime,
-    user_id: int = OWNER_ID,
-    chat_id: int = CHAT_ID,
-    chat_type: str = "private",
-    edit_at: datetime | None = None,
-    reply_to_message_id: int | None = None,
+    message_id:          int,
+    text:                str,
+    sent_at:             datetime,
+    user_id:             int             = USER_ID,
+    chat_id:             int             = CHAT_ID,
+    chat_type:           str             = "private",
+    edit_at:             datetime | None = None,
+    reply_to_message_id: int | None      = None,
 ) -> Message:
-    user = User(id=user_id, is_bot=False, first_name="Test")
-    chat = Chat(id=chat_id, type=chat_type)
+    user     = User(id=user_id, is_bot=False, first_name="Test")
+    chat     = Chat(id=chat_id, type=chat_type)
     reply_to = None
     if reply_to_message_id is not None:
         reply_to = Message(
-            message_id=reply_to_message_id,
-            date=sent_at - timedelta(minutes=1),
-            chat=chat,
-            from_user=user,
-            text="target",
+            message_id = reply_to_message_id,
+            date       = sent_at - timedelta(minutes=1),
+            chat       = chat,
+            from_user  = user,
+            text       = "target",
         )
     return Message(
-        message_id=message_id,
-        date=sent_at,
-        chat=chat,
-        from_user=user,
-        text=text,
-        edit_date=int(edit_at.timestamp()) if edit_at is not None else None,
-        reply_to_message=reply_to,
+        message_id       = message_id,
+        date             = sent_at,
+        chat             = chat,
+        from_user        = user,
+        text             = text,
+        edit_date        = int(edit_at.timestamp()) if edit_at is not None else None,
+        reply_to_message = reply_to,
     )
 
 
 def make_update(
     *,
-    update_id: int,
-    message_id: int,
-    text: str,
-    sent_at: datetime,
-    edited: bool = False,
-    edit_at: datetime | None = None,
-    user_id: int = OWNER_ID,
-    chat_id: int = CHAT_ID,
-    chat_type: str = "private",
-    reply_to_message_id: int | None = None,
+    update_id:           int,
+    message_id:          int,
+    text:                str,
+    sent_at:             datetime,
+    edited:              bool            = False,
+    edit_at:             datetime | None = None,
+    user_id:             int             = USER_ID,
+    chat_id:             int             = CHAT_ID,
+    chat_type:           str             = "private",
+    reply_to_message_id: int | None      = None,
 ) -> Update:
     message = make_telegram_message(
-        message_id=message_id,
-        text=text,
-        sent_at=sent_at,
-        user_id=user_id,
-        chat_id=chat_id,
-        chat_type=chat_type,
-        edit_at=edit_at if edited else None,
-        reply_to_message_id=reply_to_message_id,
+        message_id          = message_id,
+        text                = text,
+        sent_at             = sent_at,
+        user_id             = user_id,
+        chat_id             = chat_id,
+        chat_type           = chat_type,
+        edit_at             = edit_at if edited else None,
+        reply_to_message_id = reply_to_message_id,
     )
     if edited:
         return Update(update_id=update_id, edited_message=message)

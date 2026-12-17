@@ -19,32 +19,35 @@ def _message_datetime(value: int | datetime) -> datetime:
 def observation_from_update(
     update: Update,
     *,
-    owner_user_id: int,
-    timezone: str,
+    allowed_user_ids: frozenset[int],
+    timezone:         str,
 ) -> InboundObservation | None:
     message = update.edited_message if update.edited_message is not None else update.message
     if message is None or message.text is None:
         return None
-    if message.from_user is None or message.from_user.id != owner_user_id:
+    if message.from_user is None:
+        return None
+    if allowed_user_ids and message.from_user.id not in allowed_user_ids:
         return None
     if message.chat.type != ChatType.PRIVATE:
         return None
-    message_date = _message_datetime(message.date)
-    source_changed_at = (
+    message_date        = _message_datetime(message.date)
+    source_changed_at   = (
         _message_datetime(message.edit_date) if message.edit_date is not None else message_date
     )
     reply_to_message_id = None
     if message.reply_to_message is not None:
         reply_to_message_id = message.reply_to_message.message_id
     return InboundObservation(
-        chat_id=message.chat.id,
-        telegram_message_id=message.message_id,
-        body=message.text,
-        sent_at=message_date,
-        source_changed_at=source_changed_at,
-        update_id=update.update_id,
-        timezone=timezone,
-        reply_to_message_id=reply_to_message_id,
+        chat_id             = message.chat.id,
+        user_id             = message.from_user.id,
+        telegram_message_id = message.message_id,
+        body                = message.text,
+        sent_at             = message_date,
+        source_changed_at   = source_changed_at,
+        update_id           = update.update_id,
+        timezone            = timezone,
+        reply_to_message_id = reply_to_message_id,
     )
 
 
@@ -52,19 +55,19 @@ class JournalApplication:
     def __init__(
         self,
         *,
-        session_factory: async_sessionmaker[AsyncSession],
-        owner_user_id: int,
-        timezone: str,
-        processor: PendingProcessor,
-        replies: ReplyService,
-        max_reply_chars: int,
+        session_factory:  async_sessionmaker[AsyncSession],
+        allowed_user_ids: frozenset[int],
+        timezone:         str,
+        processor:        PendingProcessor,
+        replies:          ReplyService,
+        max_reply_chars:  int,
     ) -> None:
-        self._session_factory = session_factory
-        self._owner_user_id = owner_user_id
-        self._timezone = timezone
-        self._processor = processor
-        self._replies = replies
-        self._max_reply_chars = max_reply_chars
+        self._session_factory  = session_factory
+        self._allowed_user_ids = allowed_user_ids
+        self._timezone         = timezone
+        self._processor        = processor
+        self._replies          = replies
+        self._max_reply_chars  = max_reply_chars
 
     async def recover_pending(self) -> None:
         await self._processor.drain_pending()
@@ -72,8 +75,8 @@ class JournalApplication:
     async def handle_update(self, update: Update) -> None:
         observation = observation_from_update(
             update,
-            owner_user_id=self._owner_user_id,
-            timezone=self._timezone,
+            allowed_user_ids = self._allowed_user_ids,
+            timezone         = self._timezone,
         )
         if observation is None:
             return
@@ -90,12 +93,16 @@ class JournalApplication:
             async with self._session_factory() as session:
                 response = await command_response(
                     session,
-                    chat_id=result.chat_id,
-                    body=result.body,
-                    retry_outcome=result.retry_outcome,
-                    max_reply_chars=self._max_reply_chars,
+                    user_id         = result.user_id,
+                    body            = result.body,
+                    retry_outcome   = result.retry_outcome,
+                    max_reply_chars = self._max_reply_chars,
                 )
-            await self._replies.send_and_record(chat_id=result.chat_id, text=response)
+            await self._replies.send_and_record(
+                chat_id = result.chat_id,
+                user_id = result.user_id,
+                text    = response,
+            )
             if result.retry_outcome is not None and result.retry_outcome.value == "requeued":
                 await self._processor.drain_pending()
             return

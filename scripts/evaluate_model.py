@@ -14,54 +14,54 @@ from journal_bot.extraction_schemas import data_as_json
 
 @dataclass(frozen=True)
 class EvalCase:
-    name: str
-    text: str
-    reference_date: date
-    expected_type: str | None
-    expected_date: date | None
+    name:                 str
+    text:                 str
+    reference_date:       date
+    expected_type:        str | None
+    expected_date:        date | None
     expected_data_subset: dict[str, object]
 
 
 CASES = [
     EvalCase(
-        name="workout_start",
-        text="Started a workout",
-        reference_date=date(2026, 1, 1),
-        expected_type="workout",
-        expected_date=None,
-        expected_data_subset={"phase": "start"},
+        name                 = "workout_start",
+        text                 = "Started a workout",
+        reference_date       = date(2026, 1, 1),
+        expected_type        = "workout",
+        expected_date        = None,
+        expected_data_subset = {"phase": "start"},
     ),
     EvalCase(
-        name="activity_yesterday",
-        text="Yesterday I ran 5 km for 27 minutes",
-        reference_date=date(2026, 1, 1),
-        expected_type="activity",
-        expected_date=date(2025, 12, 31),
-        expected_data_subset={"kind": "running", "distance_m": 5000, "duration_s": 1620},
+        name                 = "activity_yesterday",
+        text                 = "Yesterday I ran 5 km for 27 minutes",
+        reference_date       = date(2026, 1, 1),
+        expected_type        = "activity",
+        expected_date        = date(2025, 12, 31),
+        expected_data_subset = {"kind": "running", "distance_m": 5000, "duration_s": 1620},
     ),
     EvalCase(
-        name="food_calories",
-        text="Lunch, 540 kcal",
-        reference_date=date(2026, 1, 1),
-        expected_type="food",
-        expected_date=None,
-        expected_data_subset={"calories_kcal": 540},
+        name                 = "food_calories",
+        text                 = "Lunch, 540 kcal",
+        reference_date       = date(2026, 1, 1),
+        expected_type        = "food",
+        expected_date        = None,
+        expected_data_subset = {"calories_kcal": 540},
     ),
     EvalCase(
-        name="mixed_journal",
-        text="Walked 3 km and ate an apple",
-        reference_date=date(2026, 1, 1),
-        expected_type="journal",
-        expected_date=None,
-        expected_data_subset={"details": ["walked 3 km", "ate an apple"]},
+        name                 = "mixed_journal",
+        text                 = "Walked 3 km and ate an apple",
+        reference_date       = date(2026, 1, 1),
+        expected_type        = "journal",
+        expected_date        = None,
+        expected_data_subset = {"details": ["walked 3 km", "ate an apple"]},
     ),
     EvalCase(
-        name="question_no_event",
-        text="How much did I run in November?",
-        reference_date=date(2026, 1, 1),
-        expected_type=None,
-        expected_date=None,
-        expected_data_subset={},
+        name                 = "question_no_event",
+        text                 = "How much did I run in November?",
+        reference_date       = date(2026, 1, 1),
+        expected_type        = None,
+        expected_date        = None,
+        expected_data_subset = {},
     ),
 ]
 
@@ -80,14 +80,14 @@ def _contains_subset(actual: object, expected: object) -> bool:
 
 
 async def run_evaluation() -> int:
-    settings = get_settings()
-    extractor = OpenAIEventExtractor(
-        base_url=settings.openai_base_url,
-        api_key=settings.openai_api_key,
-        model=settings.openai_model,
-        timeout_seconds=settings.openai_timeout_seconds,
-        max_output_tokens=settings.openai_max_output_tokens,
-        structured_output=settings.openai_structured_output,
+    settings      = get_settings()
+    extractor     = OpenAIEventExtractor(
+        base_url          = settings.openai_base_url,
+        api_key           = settings.openai_api_key,
+        model             = settings.openai_model,
+        timeout_seconds   = settings.openai_timeout_seconds,
+        max_output_tokens = settings.openai_max_output_tokens,
+        structured_output = settings.openai_structured_output,
     )
     discrepancies = 0
     try:
@@ -95,9 +95,9 @@ async def run_evaluation() -> int:
             try:
                 result = await extractor.extract(
                     ExtractionInput(
-                        text=case.text,
-                        reference_date=case.reference_date,
-                        timezone=settings.timezone,
+                        text           = case.text,
+                        reference_date = case.reference_date,
+                        timezone       = settings.timezone,
                     )
                 )
             except ExtractionError as exc:

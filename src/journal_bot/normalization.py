@@ -1,24 +1,33 @@
 import re
 from decimal import Decimal, InvalidOperation
 
-_DISTANCE_RE = re.compile(
-    r"(?<!\d)(?P<value>\d+(?:[.,]\d+)?)\s*"
-    r"(?P<unit>kilometers?|kilometres?|km|meters?|metres?|m)(?![A-Za-z])",
-    re.IGNORECASE,
+_DISTANCE_RE           = re.compile(
+    r"""
+    (?<!\d)(?P<value>\d+(?:[.,]\d+)?)\s*
+    (?P<unit>kilometers?|kilometres?|km|meters?|metres?|m)(?![A-Za-z])
+    """,
+    re.IGNORECASE | re.VERBOSE,
 )
 _COMPOSITE_DURATION_RE = re.compile(
-    r"(?<![A-Za-z])(?:for)\s+(?P<hours>\d+(?:[.,]\d+)?)\s*(?:hours?|hrs?|hr|h)\s+"
-    r"(?P<minutes>\d+(?:[.,]\d+)?)\s*(?:minutes?|mins?|min)(?![A-Za-z])",
-    re.IGNORECASE,
+    r"""
+    (?<![A-Za-z])(?:for)\s+(?P<hours>\d+(?:[.,]\d+)?)\s*
+    (?:hours?|hrs?|hr|h)\s+
+    (?P<minutes>\d+(?:[.,]\d+)?)\s*(?:minutes?|mins?|min)(?![A-Za-z])
+    """,
+    re.IGNORECASE | re.VERBOSE,
 )
-_DURATION_RE = re.compile(
-    r"(?<![A-Za-z])(?:for)\s+(?P<value>\d+(?:[.,]\d+)?)\s*"
-    r"(?P<unit>hours?|hrs?|hr|h|minutes?|mins?|min)(?![A-Za-z])",
-    re.IGNORECASE,
+_DURATION_RE           = re.compile(
+    r"""
+    (?<![A-Za-z])(?:for)\s+(?P<value>\d+(?:[.,]\d+)?)\s*
+    (?P<unit>hours?|hrs?|hr|h|minutes?|mins?|min)(?![A-Za-z])
+    """,
+    re.IGNORECASE | re.VERBOSE,
 )
-_CALORIES_RE = re.compile(
-    r"(?<!\d)(?P<value>\d+(?:[.,]\d+)?)\s*(?P<unit>kcal)(?![A-Za-z])",
-    re.IGNORECASE,
+_CALORIES_RE           = re.compile(
+    r"""
+    (?<!\d)(?P<value>\d+(?:[.,]\d+)?)\s*(?P<unit>kcal)(?![A-Za-z])
+    """,
+    re.IGNORECASE | re.VERBOSE,
 )
 
 
@@ -42,7 +51,7 @@ def deterministic_distance_m(text: str) -> int | float | None:
     value = _decimal(match.group("value"))
     if value is None:
         return None
-    unit = match.group("unit").casefold()
+    unit   = match.group("unit").casefold()
     meters = (
         value * 1000
         if unit in {"kilometer", "kilometers", "kilometre", "kilometres", "km"}
@@ -54,7 +63,7 @@ def deterministic_distance_m(text: str) -> int | float | None:
 def deterministic_duration_s(text: str) -> int | float | None:
     composite = _COMPOSITE_DURATION_RE.search(text)
     if composite is not None:
-        hours = _decimal(composite.group("hours"))
+        hours   = _decimal(composite.group("hours"))
         minutes = _decimal(composite.group("minutes"))
         if hours is not None and minutes is not None:
             return _number(hours * 3600 + minutes * 60)
@@ -64,7 +73,7 @@ def deterministic_duration_s(text: str) -> int | float | None:
     value = _decimal(match.group("value"))
     if value is None:
         return None
-    unit = match.group("unit").casefold()
+    unit    = match.group("unit").casefold()
     seconds = value * 3600 if unit in {"hour", "hours", "hrs", "hr", "h"} else value * 60
     return _number(seconds)
 

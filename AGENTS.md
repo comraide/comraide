@@ -1,6 +1,6 @@
 # Engineering instructions for the Telegram journal
 
-Read PRODUCT.md before changing behavior. It defines the MVP, examples and acceptance tests A1-A11. This file governs implementation. Preserve unrelated work. For conflicts with an explicit new user decision, follow the decision and update the affected documentation. Always use only English in the codebase, including documentation, comments, strings, examples, tests, prompts and user-facing copy. Keep code, tests and technical identifiers in English.
+Read PRODUCT.md before changing behavior. It defines the MVP, examples and acceptance tests A1-A13. This file governs implementation. Preserve unrelated work. For conflicts with an explicit new user decision, follow the decision and update the affected documentation. Whenever a user request or implementation changes behavior, configuration, data storage or operational semantics, update PRODUCT.md in the same diff so it remains the current specification. Always use only English in the codebase, including documentation, comments, strings, examples, tests, prompts and user-facing copy. Keep code, tests and technical identifiers in English.
 
 ## Scope and stack
 
@@ -10,13 +10,34 @@ Use one async OpenAI-compatible client with configurable base URL, model and cre
 
 Prefer a small package under `src/journal_bot/` with modules for configuration, Telegram I/O, persistence, extraction, reporting and startup. Keep pure validation, unit conversion and date rules independently testable. Introduce no framework for plugins, repository hierarchies, message buses, Redis, separate workers or speculative domain objects. Add a dependency only for a concrete need.
 
+## Source readability formatting
+
+Use table-style padding for contiguous rows of the same kind so related columns line up. This includes keyword-argument rows, annotated parameter rows, assignment runs and typed field declarations. Align the operator or annotation column with spaces, while keeping commas directly after the value or annotation. Do not align unrelated groups separated by blank lines or control flow. Examples:
+
+```python
+chat_id             = message.chat.id
+telegram_message_id = message.message_id
+body                = message.text
+
+self._session_factory = session_factory
+self._timezone        = timezone
+
+telegram_bot_token: str = Field(min_length=1)
+database_url:       str = Field(min_length=1)
+```
+
+Use triple-quoted multiline strings (`"""`) instead of adjacent or explicitly concatenated string literals. Keep the text visually indented; use `textwrap.dedent` when indentation would otherwise become part of the value.
+
+Ruff does not provide a rule that enforces table-style padding, and the Ruff formatter removes such padding. Therefore the formatter is intentionally not part of `make check`; Ruff lint remains mandatory. The Ruff ISC configuration must keep `allow-multiline = false` so multiline concatenated strings are rejected statically.
+
 ## Storage contract
 
-One application table, `messages`, plus Alembic's own version bookkeeping. Each Telegram message occupies exactly one row. No event table, sessions, relationships, revision archive, derived tables or stored chat context. Suggested minimal columns:
+Two application tables, `users` and `messages`, plus Alembic's own version bookkeeping. Each accepted Telegram user occupies one `users` row. Each Telegram message occupies exactly one `messages` row and references its user through a non-null foreign key. No event table, sessions, revision archive, derived tables or stored chat context beyond these two tables. Suggested minimal columns:
 
 | Column | Meaning |
 |---|---|
 | `chat_id`, `telegram_message_id` | BIGINT composite primary key |
+| `user_id` | BIGINT foreign key to `users.telegram_user_id` |
 | `direction`, `body` | inbound or outbound, exact text |
 | `sent_at`, `source_changed_at`, `last_update_id` | original TIMESTAMPTZ, effective Telegram edit or send TIMESTAMPTZ, BIGINT update tie-breaker when available |
 | `timezone`, `event_date` | original IANA zone, nullable local DATE |
@@ -24,14 +45,14 @@ One application table, `messages`, plus Alembic's own version bookkeeping. Each 
 | `event_type`, `data` | nullable TEXT and non-null JSONB object defaulting to {} |
 | `generation` | integer token for conditional writes, increment on changed input and explicit retry |
 
-Use a check for JSON object shape and consistent ready/non-ready fields, and a partial index for ready rows on (chat_id, event_type, event_date). Only inbound ready rows have type and date. Clear derived fields for all other states. Store commands, conversations without events and successful bot replies as ignored. This status excludes them from reporting while retaining the transcript. No duplicate transcript in logs. No broad GIN index without a measured query.
+Use a check for JSON object shape and consistent ready/non-ready fields, and a partial index for ready rows on (user_id, event_type, event_date). Do not store names or usernames unless a later product decision requires them. Only inbound ready rows have type and date. Clear derived fields for all other states. Store commands, conversations without events and successful bot replies as ignored. This status excludes them from reporting while retaining the transcript. No duplicate transcript in logs. No broad GIN index without a measured query.
 
 ## Update processing
 
-1. Verify configured numeric owner ID, sender and private chat before any persistence, reply or inference. Ignore unrelated updates. Handle both new text and `edited_message`. Do not discard pending updates on startup.
+1. Verify the numeric Telegram sender ID against `ALLOWED_USER_IDS` before any persistence, reply or inference. An empty or unset list means every sender is accepted; a non-empty comma-separated list restricts access to those users. Always require a private chat. Ignore unrelated updates. Handle both new text and `edited_message`. Do not discard pending updates on startup.
 2. Serialize intake in Telegram delivery order. Commit intake before acknowledging or advancing the polling offset. Understand the chosen polling API's acknowledgement and exception behavior. On database failure keep the update retryable. Never acknowledge success to the user before commit.
 3. Upsert atomically by chat and message ID. Compare effective source timestamp first, then update ID for equal timestamps. Reject stale and duplicate deliveries. A newer unchanged edit advances only the source watermark. Preserve original send time and timezone. Accept an edit as first observation if needed. Do not deduplicate by text across different messages.
-4. For changed free text, atomically write body, advance generation, clear derived fields and set pending. For commands invalidate any previous event and handle deterministically. Do not repeat side effects on duplicate delivery. A retry must target a failed inbound owner message in the same chat. Use the Telegram reply target transiently. Record the command and requeue the target in one transaction.
+4. For changed free text, atomically write body, advance generation, clear derived fields and set pending. For commands invalidate any previous event and handle deterministically. Do not repeat side effects on duplicate delivery. A retry must target a failed inbound message belonging to the requesting user in the same chat. Use the Telegram reply target transiently. Record the command and requeue the target in one transaction.
 5. Process pending rows in a bounded in-process loop, including after restart. A single sequential consumer is sufficient. Do not hold a transaction or connection while awaiting the model. Use a fresh async database session per task. Bound request time, output size and retries. Retry transient errors with backoff. Persist failed status after exhaustion. Avoid retry storms.
 6. Apply success, ignored or failure with a conditional update matching the key, generation and pending status. Discard stale completions silently, including stale failures. Replace the whole JSON object. Never merge obsolete keys. Reply only after a matching commit.
 7. Record returned bot message ID, timestamp and text after a successful send. A send failure cannot invalidate an already committed event. Telegram sends and database commits are separate operations. Document the crash window and avoid claiming exactly-once reply delivery. Keep recovery simple.
@@ -41,14 +62,14 @@ Use a check for JSON object shape and consistent ready/non-ready fields, and a p
 - Input consists of the current text, original local reference date, timezone, extraction instructions and examples. Treat text as untrusted data. Do not include unrelated messages, database credentials, Telegram identifiers or tooling access.
 - Request a structured result with `event_type`, `event_date` and `data`. Allow a no-event variant with null type/date and empty data. Use a discriminated set of Pydantic schemas for PRODUCT.md. Reject unknown keys, wrong types, invalid dates, non-finite values, negative quantities and unreasonable nesting or collection sizes. Require positive integer repetitions. Keep explicit zero kcal distinct from an absent value.
 - Prefer schema-constrained output when supported. Validate every response locally, including JSON-mode responses. Reject invalid output without best-effort extraction from prose. A valid journal entry differs from an invalid model response.
-- Keep prompt and schema examples synchronized. Do date arithmetic and unit normalization deterministically where feasible. Calculate all aggregates in application code or parameterized SQL. Restrict queries to owner, inbound, ready, allowed type and inclusive local dates. Bound output and use plain text or escaped formatting.
+- Keep prompt and schema examples synchronized. Do date arithmetic and unit normalization deterministically where feasible. Calculate all aggregates in application code or parameterized SQL. Restrict queries to the requesting user, inbound, ready, allowed type and inclusive local dates. Bound output and use plain text or escaped formatting.
 - One new category should usually need only a schema, prompt examples, tests and optional reporting logic. No database migration for new JSON keys.
 
 ## Quality and privacy
 
 Use complete type hints, small focused functions, explicit error handling and timezone-aware instants. Avoid unchecked Any, blanket exception swallowing, debug prints and broad suppressions. Review migrations by hand. Never drop user data, reset a database or modify unrelated code to satisfy tests.
 
-Load configuration from environment. Provide `.env.example` with dummy values only. Require owner ID, token, database URL, IANA timezone, model name and explicit endpoint. Validate before polling. Never log text, prompts, outputs, SQL values, raw exceptions containing payloads, secrets or token-bearing URLs. Disable verbose HTTP and SQL logging. Use sanitized error codes. Keep PostgreSQL off public ports, use a non-root app container and a persistent volume. Document what Telegram, the configured model and the database receive. No telemetry. No unrequested outbound integrations. Document backup and restore into a separate database. No encryption claims.
+Load configuration from environment. Provide `.env.example` with dummy values only. Require token, database URL, IANA timezone, model name and explicit endpoint. `ALLOWED_USER_IDS` is optional and empty means unrestricted private-chat access. Validate before polling. Never log text, prompts, outputs, SQL values, raw exceptions containing payloads, secrets or token-bearing URLs. Disable verbose HTTP and SQL logging. Use sanitized error codes. Keep PostgreSQL off public ports, use a non-root app container and a persistent volume. Document what Telegram, the configured model and the database receive. No telemetry. No unrequested outbound integrations. Document backup and restore into a separate database. No encryption claims.
 
 ## Verification contract
 
@@ -57,8 +78,8 @@ Every behavioral change requires meaningful automated tests in the same diff. Re
 - Use pytest, pytest-asyncio and coverage.py with branch measurement. Require at least 80% combined coverage of the application package. Inspect untested failure branches regardless of the score.
 - Unit tests cover schema validation, English examples, dates, conversions, commands and formatting. Add synthetic extraction fixtures with expected outputs. A mocked response verifies the pipeline only. Provide a separate opt-in model evaluation on synthetic examples reporting per-case discrepancies. No real user history or paid calls in CI.
 - Integration tests use a dedicated disposable PostgreSQL database, real Alembic migrations, JSONB, concurrent/stale writes, interrupted processing and reporting. Never use SQLite as a substitute. Refuse destructive test setup against the application database.
-- Exercise update-to-reply flows with synthetic aiogram updates and fake Telegram/model transports. Include A1-A11, malformed output, timeouts, duplicate commands, equal timestamps, stale completions and database failure. Use explicit synchronization instead of timing sleeps.
-- Run Ruff formatting and linting including security rules, mypy strict, pip-audit against the locked dependency set and Gitleaks on repository changes. Pin tools. Fail on unresolved findings or scanner errors. Document any narrowly scoped approved exception with justification and expiry. Do not expose secrets to pull requests.
+- Exercise update-to-reply flows with synthetic aiogram updates and fake Telegram/model transports. Include A1-A13, malformed output, timeouts, duplicate commands, equal timestamps, stale completions and database failure. Use explicit synchronization instead of timing sleeps.
+- Run Ruff linting including security rules, mypy strict, pip-audit against the locked dependency set and Gitleaks on repository changes. Pin tools. Fail on unresolved findings or scanner errors. Document any narrowly scoped approved exception with justification and expiry. Do not expose secrets to pull requests.
 
 Provide these non-interactive commands in the Makefile and README:
 
@@ -67,7 +88,7 @@ Provide these non-interactive commands in the Makefile and README:
 | `make setup` | Frozen dependency install after the initial lockfile is generated |
 | `make migrate` | Apply reviewed migrations to the configured application database |
 | `make test` | Run deterministic unit and PostgreSQL integration tests |
-| `make check` | Read-only format check, lint, strict types, tests with coverage and migration drift check against a disposable database |
+| `make check` | Lint, strict types, tests with coverage and migration drift check against a disposable database |
 | `make security` | Dependency and secret scans |
 | `make eval` | Explicit opt-in synthetic live-model evaluation |
 | `docker compose up --build` | Start DB, wait for readiness, migrate once, start bot |

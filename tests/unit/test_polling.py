@@ -28,7 +28,7 @@ class ApplicationWithFailure:
     def __init__(self) -> None:
         self.handled: list[int] = []
         self.failed_once = False
-        self.retried = asyncio.Event()
+        self.retried     = asyncio.Event()
 
     async def recover_pending(self) -> None:
         pass
@@ -43,26 +43,26 @@ class ApplicationWithFailure:
 
 
 async def test_polling_does_not_acknowledge_update_after_database_failure() -> None:
-    first_update = make_update(
-        update_id=10,
-        message_id=1,
-        text="one",
-        sent_at=utc_datetime(2026, 1, 1),
+    first_update   = make_update(
+        update_id  = 10,
+        message_id = 1,
+        text       = "one",
+        sent_at    = utc_datetime(2026, 1, 1),
     )
     failing_update = make_update(
-        update_id=11,
-        message_id=2,
-        text="two",
-        sent_at=utc_datetime(2026, 1, 1),
+        update_id  = 11,
+        message_id = 2,
+        text       = "two",
+        sent_at    = utc_datetime(2026, 1, 1),
     )
-    bot = PollingBot([[first_update, failing_update], [failing_update]])
-    application = ApplicationWithFailure()
-    task = asyncio.create_task(
+    bot            = PollingBot([[first_update, failing_update], [failing_update]])
+    application    = ApplicationWithFailure()
+    task           = asyncio.create_task(
         polling_loop(
-            bot=bot,
-            application=application,
-            polling_timeout_seconds=1,
-            error_backoff_seconds=0,
+            bot                     = bot,
+            application             = application,
+            polling_timeout_seconds = 1,
+            error_backoff_seconds   = 0,
         )
     )
     await asyncio.wait_for(application.retried.wait(), timeout=1)

@@ -14,29 +14,29 @@ ALLOWED_EVENT_TYPES: tuple[str, ...] = ("workout", "activity", "food", "journal"
 
 @dataclass(frozen=True, slots=True)
 class ListedEvent:
-    event_date: date
-    sent_at: datetime
+    event_date:          date
+    sent_at:             datetime
     telegram_message_id: int
-    body: str
+    body:                str
 
 
 @dataclass(frozen=True, slots=True)
 class StatsSummary:
-    count: int
-    distance_m_total: Decimal
-    distance_m_count: int
-    duration_s_total: Decimal
-    duration_s_count: int
+    count:               int
+    distance_m_total:    Decimal
+    distance_m_count:    int
+    duration_s_total:    Decimal
+    duration_s_count:    int
     calories_kcal_total: Decimal
     calories_kcal_count: int
     workout_start_count: int
 
 
 def _ready_filter(
-    chat_id: int, event_type: str, date_from: date, date_to: date
+    user_id: int, event_type: str, date_from: date, date_to: date
 ) -> tuple[ColumnElement[bool], ...]:
     return (
-        MessageRow.chat_id == chat_id,
+        MessageRow.user_id == user_id,
         MessageRow.direction == Direction.INBOUND.value,
         MessageRow.status == MessageStatus.READY.value,
         MessageRow.event_type == event_type,
@@ -48,15 +48,15 @@ def _ready_filter(
 async def list_events(
     session: AsyncSession,
     *,
-    chat_id: int,
+    user_id:    int,
     event_type: str,
-    date_from: date,
-    date_to: date,
-    limit: int = 10,
+    date_from:  date,
+    date_to:    date,
+    limit:      int  = 10,
 ) -> tuple[list[ListedEvent], int]:
-    filters = _ready_filter(chat_id, event_type, date_from, date_to)
-    total = await session.scalar(select(func.count()).select_from(MessageRow).where(*filters))
-    rows = (
+    filters = _ready_filter(user_id, event_type, date_from, date_to)
+    total   = await session.scalar(select(func.count()).select_from(MessageRow).where(*filters))
+    rows    = (
         await session.execute(
             select(
                 MessageRow.event_date,
@@ -73,12 +73,12 @@ async def list_events(
             .limit(limit)
         )
     ).all()
-    events = [
+    events  = [
         ListedEvent(
-            event_date=row.event_date,
-            sent_at=row.sent_at,
-            telegram_message_id=row.telegram_message_id,
-            body=row.body,
+            event_date          = row.event_date,
+            sent_at             = row.sent_at,
+            telegram_message_id = row.telegram_message_id,
+            body                = row.body,
         )
         for row in rows
         if row.event_date is not None
@@ -89,19 +89,19 @@ async def list_events(
 async def stats_events(
     session: AsyncSession,
     *,
-    chat_id: int,
+    user_id:    int,
     event_type: str,
-    date_from: date,
-    date_to: date,
+    date_from:  date,
+    date_to:    date,
 ) -> StatsSummary:
-    distance = cast(MessageRow.data["distance_m"].astext, Numeric)
-    duration = cast(MessageRow.data["duration_s"].astext, Numeric)
-    calories = cast(MessageRow.data["calories_kcal"].astext, Numeric)
+    distance    = cast(MessageRow.data["distance_m"].astext, Numeric)
+    duration    = cast(MessageRow.data["duration_s"].astext, Numeric)
+    calories    = cast(MessageRow.data["calories_kcal"].astext, Numeric)
     start_count = func.coalesce(
         func.sum(case((MessageRow.data["phase"].astext == "start", 1), else_=0)),
         0,
     )
-    row = (
+    row         = (
         await session.execute(
             select(
                 func.count(),
@@ -114,18 +114,18 @@ async def stats_events(
                 start_count,
             )
             .select_from(MessageRow)
-            .where(*_ready_filter(chat_id, event_type, date_from, date_to))
+            .where(*_ready_filter(user_id, event_type, date_from, date_to))
         )
     ).one()
     return StatsSummary(
-        count=int(row[0]),
-        distance_m_total=Decimal(str(row[1])),
-        distance_m_count=int(row[2]),
-        duration_s_total=Decimal(str(row[3])),
-        duration_s_count=int(row[4]),
-        calories_kcal_total=Decimal(str(row[5])),
-        calories_kcal_count=int(row[6]),
-        workout_start_count=int(row[7]),
+        count               = int(row[0]),
+        distance_m_total    = Decimal(str(row[1])),
+        distance_m_count    = int(row[2]),
+        duration_s_total    = Decimal(str(row[3])),
+        duration_s_count    = int(row[4]),
+        calories_kcal_total = Decimal(str(row[5])),
+        calories_kcal_count = int(row[6]),
+        workout_start_count = int(row[7]),
     )
 
 

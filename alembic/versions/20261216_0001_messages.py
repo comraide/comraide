@@ -12,10 +12,10 @@ from sqlalchemy.dialects import postgresql
 
 from alembic import op
 
-revision: str = "0001_messages"
-down_revision: str | None = None
+revision:      str                        = "0001_messages"
+down_revision: str | None                 = None
 branch_labels: str | Sequence[str] | None = None
-depends_on: str | Sequence[str] | None = None
+depends_on:    str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
@@ -35,8 +35,8 @@ def upgrade() -> None:
         sa.Column(
             "data",
             postgresql.JSONB(astext_type=sa.Text()),
-            server_default=sa.text("'{}'::jsonb"),
-            nullable=False,
+            server_default = sa.text("'{}'::jsonb"),
+            nullable       = False,
         ),
         sa.Column("generation", sa.Integer(), server_default="0", nullable=False),
         sa.CheckConstraint(
@@ -49,10 +49,11 @@ def upgrade() -> None:
         ),
         sa.CheckConstraint("jsonb_typeof(data) = 'object'", name="messages_data_object_check"),
         sa.CheckConstraint(
-            "("
-            "status = 'ready' AND direction = 'inbound' "
-            "AND event_type IS NOT NULL AND event_date IS NOT NULL"
-            ") OR (status <> 'ready' AND event_type IS NULL AND event_date IS NULL)",
+            """\
+            (status = 'ready' AND direction = 'inbound'
+            AND event_type IS NOT NULL AND event_date IS NOT NULL)
+            OR (status <> 'ready' AND event_type IS NULL AND event_date IS NULL)
+            """.strip(),
             name="messages_ready_fields_check",
         ),
         sa.PrimaryKeyConstraint("chat_id", "telegram_message_id", name="messages_pkey"),
@@ -61,15 +62,15 @@ def upgrade() -> None:
         "messages_ready_type_date_idx",
         "messages",
         ["chat_id", "event_type", "event_date"],
-        unique=False,
-        postgresql_where=sa.text("status = 'ready' AND direction = 'inbound'"),
+        unique           = False,
+        postgresql_where = sa.text("status = 'ready' AND direction = 'inbound'"),
     )
 
 
 def downgrade() -> None:
     op.drop_index(
         "messages_ready_type_date_idx",
-        table_name="messages",
-        postgresql_where=sa.text("status = 'ready' AND direction = 'inbound'"),
+        table_name       = "messages",
+        postgresql_where = sa.text("status = 'ready' AND direction = 'inbound'"),
     )
     op.drop_table("messages")
