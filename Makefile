@@ -1,0 +1,39 @@
+SHELL := /bin/sh
+
+JOURNAL_TEST_DATABASE_URL ?= postgresql+psycopg://postgres@localhost:5432/journal_bot_test
+export JOURNAL_TEST_DATABASE_URL
+
+.PHONY: setup migrate test check security eval compose-config
+
+setup:
+	uv python install 3.13
+	uv sync --frozen
+
+migrate:
+	uv run alembic upgrade head
+
+test:
+	uv run pytest
+
+check:
+	uv run ruff format --check .
+	uv run ruff check .
+	uv run mypy
+	uv run coverage erase
+	uv run coverage run -m pytest
+	uv run coverage report --fail-under=80
+	DATABASE_URL='$(JOURNAL_TEST_DATABASE_URL)' uv run alembic check
+
+security:
+	@set -e; \
+	requirements_file=.security-requirements.txt; \
+	trap 'rm -f "$$requirements_file"' EXIT; \
+	uv export --frozen --no-emit-project --format requirements-txt --output-file "$$requirements_file"; \
+	uv run pip-audit -r "$$requirements_file" --strict
+	./scripts/run_gitleaks.sh
+
+eval:
+	uv run python scripts/evaluate_model.py --live
+
+compose-config:
+	docker compose config --quiet

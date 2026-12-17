@@ -1,0 +1,20 @@
+FROM python:3.13.13-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    UV_LINK_MODE=copy \
+    UV_COMPILE_BYTECODE=1 \
+    PATH="/app/.venv/bin:${PATH}"
+
+WORKDIR /app
+RUN pip install --no-cache-dir uv==0.11.7 \
+    && useradd --create-home --uid 10001 appuser
+
+COPY pyproject.toml uv.lock README.md alembic.ini ./
+COPY alembic ./alembic
+COPY src ./src
+RUN uv sync --frozen --no-dev --no-editable \
+    && chown -R appuser:appuser /app
+
+USER appuser
+CMD ["python", "-m", "journal_bot"]

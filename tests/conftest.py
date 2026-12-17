@@ -1,0 +1,144 @@
+import os
+import re
+from collections.abc import AsyncIterator
+from pathlib import Path
+
+import pytest
+import pytest_asyncio
+from alembic.config import Config
+from sqlalchemy import create_engine, select, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from alembic import command
+from journal_bot.config import Settings
+from journal_bot.main import build_application
+from journal_bot.persistence import MessageRow, create_engine_for_url, create_session_factory
+from tests.helpers import CHAT_ID, OWNER_ID, TEST_TIMEZONE, FakeSender, ScriptedExtractor
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_TEST_DATABASE_URL = "postgresql+psycopg://postgres@localhost:5432/journal_bot_test"
+
+
+def _test_url() -> str:
+    return os.environ.get("JOURNAL_TEST_DATABASE_URL", DEFAULT_TEST_DATABASE_URL)
+
+
+def _assert_safe_test_database(database_url: str) -> None:
+    parsed = make_url(database_url)
+    database = parsed.database or ""
+    if "test" not in database.lower():
+        raise RuntimeError("integration tests require a dedicated database with 'test' in its name")
+    application_url = os.environ.get("DATABASE_URL")
+    if application_url and make_url(application_url).database == database:
+        raise RuntimeError("integration tests must not use DATABASE_URL of the application")
+
+
+def _create_database_if_missing(database_url: str) -> None:
+    parsed = make_url(database_url)
+    database = parsed.database or ""
+    if re.fullmatch(r"[A-Za-z0-9_]+", database) is None:
+        raise RuntimeError("test database name must be a simple identifier")
+    admin_url = parsed.set(database="postgres")
+    engine = create_engine(admin_url, isolation_level="AUTOCOMMIT", echo=False)
+    try:
+        with engine.connect() as connection:
+            exists = connection.execute(
+                text("SELECT 1 FROM pg_database WHERE datname = :database"),
+                {"database": database},
+            ).scalar()
+            if not exists:
+                connection.execute(text(f'CREATE DATABASE "{database}"'))
+    finally:
+        engine.dispose()
+
+
+def _migrate(database_url: str) -> None:
+    config = Config(str(ROOT / "alembic.ini"))
+    config.set_main_option("sqlalchemy.url", database_url)
+    command.upgrade(config, "head")
+
+
+@pytest.fixture(scope="session")
+def test_database_url() -> str:
+    database_url = _test_url()
+    _assert_safe_test_database(database_url)
+    _create_database_if_missing(database_url)
+    _migrate(database_url)
+    return database_url
+
+
+@pytest_asyncio.fixture
+async def session_factory(
+    test_database_url: str,
+) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    engine = create_engine_for_url(test_database_url, pool_size=4)
+    async with engine.begin() as connection:
+        await connection.execute(text("TRUNCATE messages"))
+    factory = create_session_factory(engine)
+    yield factory
+    async with engine.begin() as connection:
+        await connection.execute(text("TRUNCATE messages"))
+    await engine.dispose()
+
+
+@pytest.fixture
+def settings() -> Settings:
+    return Settings(
+        telegram_bot_token="test-token",
+        owner_user_id=OWNER_ID,
+        database_url="postgresql+psycopg://postgres@localhost:5432/journal_bot_test",
+        timezone=TEST_TIMEZONE,
+        openai_base_url="http://model.invalid/v1",
+        openai_api_key="test-key",
+        openai_model="test-model",
+        extraction_max_retries=1,
+        extraction_backoff_seconds=0,
+        max_reply_chars=3500,
+    )
+
+
+@pytest.fixture
+def extractor() -> ScriptedExtractor:
+    return ScriptedExtractor()
+
+
+@pytest.fixture
+def sender() -> FakeSender:
+    return FakeSender()
+
+
+@pytest.fixture
+def application(
+    settings: Settings,
+    session_factory: async_sessionmaker[AsyncSession],
+    sender: FakeSender,
+    extractor: ScriptedExtractor,
+):
+    return build_application(
+        settings=settings,
+        session_factory=session_factory,
+        sender=sender,
+        extractor=extractor,
+    )
+
+
+async def fetch_messages(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> list[MessageRow]:
+    async with session_factory() as session:
+        rows = await session.scalars(
+            select(MessageRow).order_by(MessageRow.telegram_message_id, MessageRow.direction)
+        )
+        return list(rows.all())
+
+
+async def inbound_rows(session_factory: async_sessionmaker[AsyncSession]) -> list[MessageRow]:
+    return [row for row in await fetch_messages(session_factory) if row.direction == "inbound"]
+
+
+async def outbound_rows(session_factory: async_sessionmaker[AsyncSession]) -> list[MessageRow]:
+    return [row for row in await fetch_messages(session_factory) if row.direction == "outbound"]
+
+
+__all__ = ["CHAT_ID", "fetch_messages", "inbound_rows", "outbound_rows"]
