@@ -1,6 +1,6 @@
 import logging
 
-from journal_bot.logformat import CategoryColorFormatter, colors_enabled, truncate_content
+from journal_bot.shared.logformat import CategoryColorFormatter, colors_enabled, truncate_content
 
 
 def test_truncate_content_collapses_whitespace() -> None:

@@ -70,7 +70,7 @@ allow-multiline = false
 "tests/**" = ["S101", "S105", "S106", "S603", "S607"]
 "scripts/evaluate_model.py" = ["T201"]
 "scripts/dev.py" = ["S603", "S607", "T201"]
-"src/journal_bot/create_admin.py" = ["T201"]
+"src/journal_bot/interfaces/cli/create_admin.py" = ["T201"]
 
 [tool.mypy]
 python_version = "3.15"

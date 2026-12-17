@@ -1,9 +1,10 @@
 from datetime import date
 from decimal import Decimal
 
-from journal_bot.formatting import confirmation_text, summarize_data
-from journal_bot.persistence import EventChildInput, EventInput
-from journal_bot.reporting import KeySum, ListedEvent, StatsSummary, format_list, format_stats
+from journal_bot.application.rendering import confirmation_text, summarize_data
+from journal_bot.application.reporting import format_list, format_stats
+from journal_bot.domain.journal import EventChildInput, EventInput
+from journal_bot.domain.reporting import KeySum, ListedEvent, StatsSummary
 from tests.helpers import utc_datetime
 
 

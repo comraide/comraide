@@ -10,7 +10,21 @@ Use one async OpenAI-compatible client with configurable base URL, model and cre
 
 The web admin interface uses FastAPI with signed-cookie sessions (itsdangerous, argon2id password hashes), a Vite+React+TypeScript+Tailwind frontend under `frontend/`, and serves the production build as static files from the same process. Admin authentication for the browser UI and the future Telegram mini-app user authentication are deliberately separate mechanisms; do not merge them. Web endpoints must stay read-only with respect to journal data - admin account management is the only write surface. All new npm dependencies must be pinned exactly and published at least 7 days before adoption, same as Python dependencies.
 
-Prefer a small package under `src/journal_bot/` with modules for configuration, Telegram I/O, persistence, extraction, reporting and startup. Keep pure validation, unit conversion and date rules independently testable. Introduce no framework for plugins, repository hierarchies, message buses, Redis, separate workers or speculative domain objects. Add a dependency only for a concrete need.
+## Architecture: domain-driven design
+
+The codebase is architected according to domain-driven design as one bounded context (journaling) in a hexagonal ports-and-adapters arrangement. All new code must follow this architecture; do not reintroduce flat cross-layer modules.
+
+The package layout under `src/journal_bot/`:
+
+| Package | Layer | Rules |
+|---|---|---|
+| `domain/` | Domain core | Pure Python value objects, enumerations, domain rules and the port protocols (`ports.py`). No imports of SQLAlchemy, aiogram, FastAPI, openai or any infrastructure. Repository, sender, extractor and unit-of-work protocols are defined here and nowhere else. |
+| `application/` | Application services | Use-case services (update intake, pending extraction pipeline, commands, replies, report rendering). Depend only on `domain/` and `shared/`; never import infrastructure or interface packages. Persistence access goes exclusively through the unit-of-work and repository ports. |
+| `infrastructure/` | Adapters | Implementations of the domain ports: `persistence/` (SQLAlchemy row models in `models.py`, engine/session in `database.py`, repository implementations and `SqlUnitOfWork` in `repositories.py`), `llm.py` (OpenAI-compatible extraction client), `telegram.py` (aiogram sender), `security.py` (argon2, sessions). SQLAlchemy rows are the persistence-mapped form of the entities and never cross the port boundary; repositories translate rows into domain value objects. |
+| `interfaces/` | Input adapters | Everything that drives the application: `telegram/` (polling loop, composition root, translation of raw aiogram updates into domain observations), `web/` (FastAPI admin interface), `cli/` (operator commands). Interfaces translate external representations into domain inputs and invoke application services; they contain no business rules. |
+| `shared/` | Shared kernel | Cross-cutting primitives used by several layers: configuration, i18n catalogs and lookup, logging format, number formatting. Shared-kernel modules must stay small, stable and free of layer-specific concerns. |
+
+Dependency direction is strictly inward: interfaces and infrastructure may depend on application and domain; application depends only on domain and shared; domain depends on nothing outside itself and shared. The composition root in `interfaces/telegram/polling.py` (and the web app factory) is the only place adapters are wired to ports. Keep pure validation and domain rules independently testable. Introduce no message buses, Redis, separate workers, plugin frameworks or additional bounded-context splits without an explicit user decision. Add a dependency only for a concrete need.
 
 ## Source readability formatting
 

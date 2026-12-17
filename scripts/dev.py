@@ -83,7 +83,7 @@ def main() -> int:
 
     commands = [
         [str(PYTHON), "-m", "journal_bot"],
-        [str(PYTHON), "-m", "journal_bot.web"],
+        [str(PYTHON), "-m", "journal_bot.interfaces.web"],
         [str(VITE)],
     ]
     labels = ["bot", "web", "vite"]

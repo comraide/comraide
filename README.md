@@ -48,7 +48,7 @@ You need Docker with Docker Compose v2, a Telegram bot token and an accessible O
 3. Create the first admin account and sign in:
 
    ```sh
-   docker compose exec web python -m journal_bot.create_admin you@example.com
+   docker compose exec web python -m journal_bot.interfaces.cli.create_admin you@example.com
    ```
 
    The command prompts for the password with hidden input (use `--password` only for scripted setups; 12+ characters required). Then open `http://127.0.0.1:8080` in a browser.
@@ -79,11 +79,23 @@ The `web` compose service serves a React single-page admin interface and its JSO
 - Admin pages: manage admin accounts, list Telegram users with message counts, and inspect any user's full transcript in historical order (20 messages per page) with parsed event tags, dates and measurement data.
 - The interface is read-only for journal data. A future user-facing analytics part (Telegram mini-app) will use a separate Telegram-initData authentication mechanism, not admin accounts.
 
+## Architecture
+
+The backend follows domain-driven design as one bounded context in a hexagonal ports-and-adapters layout under `src/journal_bot/`:
+
+- `domain/` — pure value objects, domain rules and port protocols; no framework imports
+- `application/` — use-case services wired only to domain ports
+- `infrastructure/` — SQLAlchemy repositories, the OpenAI-compatible extraction client, the aiogram sender, security helpers
+- `interfaces/` — the Telegram polling entry point, the FastAPI web interface and CLI commands
+- `shared/` — configuration, i18n, logging and number-formatting primitives
+
+See AGENTS.md for the enforced dependency rules.
+
 ## Interface languages
 
 The bot detects the language of every processed message through the model and answers in the message language when a catalog exists for it. The stored `users.language_code` preference is filled only while empty: by the Telegram `from_user.language_code` value when present (NULL never changes anything) and by a detected non-English message language (detected English never fills, since English is the fallback anyway). `/language` shows an inline keyboard with every available locale plus an automatic option; a manual choice is never overwritten by automatic sources, and automatic resets the preference. Exact `ru` selects Russian, exact `en` selects English; absent or unsupported codes fall back to English without rewriting the stored raw value. Command responses, reports, analysis-failure messages and the LLM extraction prompt use the stored effective locale. Slash command names, tags and measurement key names stay the same in every locale.
 
-Message catalogs and LLM prompts live outside Python code in `src/journal_bot/locales/<locale>/LC_MESSAGES/journal_bot.po`. The runtime discovers catalog directories that contain this file. Adding a future language therefore starts with a new gettext catalog and tests.
+Message catalogs and LLM prompts live outside Python code in `src/journal_bot/shared/locales/<locale>/LC_MESSAGES/journal_bot.po`. The runtime discovers catalog directories that contain this file. Adding a future language therefore starts with a new gettext catalog and tests.
 
 ## Bot commands
 
@@ -105,7 +117,7 @@ Message catalogs and LLM prompts live outside Python code in `src/journal_bot/lo
 
 ## Running locally without Docker Compose
 
-You need a configured `.env` whose `DATABASE_URL` points to your local PostgreSQL, plus `make setup` once. Settings load `.env` automatically. Apply migrations first (`make migrate`) and create an admin once (`uv run python -m journal_bot.create_admin you@example.com`).
+You need a configured `.env` whose `DATABASE_URL` points to your local PostgreSQL, plus `make setup` once. Settings load `.env` automatically. Apply migrations first (`make migrate`) and create an admin once (`uv run python -m journal_bot.interfaces.cli.create_admin you@example.com`).
 
 The simplest option is one command for everything:
 
@@ -123,7 +135,7 @@ To run the processes individually instead, use three terminals:
 | `make web` | web API on `http://127.0.0.1:8000` |
 | `make dev-frontend` | Vite dev server on `http://localhost:5173` with API proxy to port 8000 |
 
-For production-like static serving without Vite, build once (`cd frontend && npm run build`) and run the web process with `WEB_STATIC_DIR=frontend/dist uv run python -m journal_bot.web`; everything is then served directly on `http://127.0.0.1:8000`. The variable is needed locally because the packaged static directory only exists inside the container image.
+For production-like static serving without Vite, build once (`cd frontend && npm run build`) and run the web process with `WEB_STATIC_DIR=frontend/dist uv run python -m journal_bot.interfaces.web`; everything is then served directly on `http://127.0.0.1:8000`. The variable is needed locally because the packaged static directory only exists inside the container image.
 
 With `WEB_SESSION_SECRET` unset, every web process restart invalidates all admin sessions.
 
@@ -145,7 +157,7 @@ You need Python 3.15, uv, PostgreSQL 18 and Node.js 24 for frontend work. Local 
 | `cd frontend && npm test` | vitest component tests |
 | `cd frontend && npm run build` | production static build into `frontend/dist` |
 
-For local backend work on the web API, run `uv run python -m journal_bot.web` (defaults to `127.0.0.1:8000`) with the frontend dev server in another terminal.
+For local backend work on the web API, run `uv run python -m journal_bot.interfaces.web` (defaults to `127.0.0.1:8000`) with the frontend dev server in another terminal.
 
 `make eval` may make paid requests to the selected endpoint and does not run in CI. Normal tests use fake Telegram/model transports; development and CI do not need real keys.
 

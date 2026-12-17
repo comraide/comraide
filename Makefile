@@ -41,7 +41,7 @@ bot:
 	uv run python -m journal_bot
 
 web:
-	uv run python -m journal_bot.web
+	uv run python -m journal_bot.interfaces.web
 
 dev-frontend:
 	cd frontend && npm run dev

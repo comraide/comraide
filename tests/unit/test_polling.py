@@ -2,9 +2,8 @@ import asyncio
 import contextlib
 import logging
 
-from sqlalchemy.exc import SQLAlchemyError
-
-from journal_bot.main import polling_loop
+from journal_bot.domain.ports import PersistenceError
+from journal_bot.interfaces.telegram.polling import polling_loop
 from tests.helpers import make_update, utc_datetime
 
 
@@ -34,12 +33,15 @@ class ApplicationWithFailure:
     async def recover_pending(self) -> None:
         pass
 
-    async def handle_update(self, update) -> None:
-        self.handled.append(update.update_id)
-        if update.update_id == 11 and not self.failed_once:
+    allowed_user_ids = frozenset()
+    timezone = "UTC"
+
+    async def handle_inbound(self, observation, *, edited: bool) -> None:
+        self.handled.append(observation.update_id)
+        if observation.update_id == 11 and not self.failed_once:
             self.failed_once = True
-            raise SQLAlchemyError("injected database failure")
-        if update.update_id == 11:
+            raise PersistenceError("injected database failure")
+        if observation.update_id == 11:
             self.retried.set()
 
 
@@ -69,13 +71,14 @@ async def test_database_failure_log_contains_traceback_and_update_context(caplog
     records = [
         record
         for record in caplog.records
-        if record.name == "journal_bot.main" and record.levelno == logging.ERROR
+        if record.name == "journal_bot.interfaces.telegram.polling"
+        and record.levelno == logging.ERROR
     ]
     assert len(records) == 1
     record = records[0]
     assert record.exc_info is not None
     assert record.exc_info[0] is not None
-    assert issubclass(record.exc_info[0], SQLAlchemyError)
+    assert issubclass(record.exc_info[0], PersistenceError)
     rendered = record.getMessage()
     assert rendered == "database failure while processing an update"
     assert record.update_id == 11

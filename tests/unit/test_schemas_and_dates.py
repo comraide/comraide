@@ -2,8 +2,8 @@ from datetime import UTC, date, datetime
 
 import pytest
 
-from journal_bot.dates import ensure_aware_utc, local_reference_datetime, months_before
-from journal_bot.extraction_schemas import (
+from journal_bot.domain.dates import ensure_aware_utc, local_reference_datetime, months_before
+from journal_bot.domain.extraction import (
     MAX_CHILD_EVENTS,
     MAX_TAGS_PER_EVENT,
     ExtractionValidationError,

@@ -1,0 +1,132 @@
+"""Inbound update intake and callback interaction: the journaling use cases."""
+
+import logging
+from collections.abc import Callable
+
+from journal_bot.application.commands import (
+    CommandResponse,
+    command_response,
+    language_display_name,
+    language_prompt,
+)
+from journal_bot.application.processing import PendingProcessor
+from journal_bot.application.replies import ReplyService
+from journal_bot.domain.journal import CallbackObservation, InboundObservation
+from journal_bot.domain.ports import TelegramSendError, UnitOfWork
+from journal_bot.shared.i18n import catalog_text, normalize_language_code, supported_locales
+from journal_bot.shared.logformat import truncate_content
+
+logger = logging.getLogger(__name__)
+telegram_in = logging.getLogger("journal_bot.telegram.in")
+
+
+class JournalApplication:
+    def __init__(
+        self,
+        *,
+        uow_factory: Callable[[], UnitOfWork],
+        allowed_user_ids: frozenset[int],
+        timezone: str,
+        processor: PendingProcessor,
+        replies: ReplyService,
+        max_reply_chars: int,
+    ) -> None:
+        self._uow_factory = uow_factory
+        self._allowed_user_ids = allowed_user_ids
+        self._timezone = timezone
+        self._processor = processor
+        self._replies = replies
+        self._max_reply_chars = max_reply_chars
+
+    @property
+    def allowed_user_ids(self) -> frozenset[int]:
+        return self._allowed_user_ids
+
+    @property
+    def timezone(self) -> str:
+        return self._timezone
+
+    async def recover_pending(self) -> None:
+        await self._processor.drain_pending()
+
+    async def handle_callback(self, callback: CallbackObservation) -> None:
+        if not callback.data.startswith("lang:"):
+            return
+        user_id = callback.user_id
+        chat_id = callback.chat_id
+        if callback.data == "lang:reset":
+            async with self._uow_factory() as uow:
+                await uow.users.set_language(user_id=user_id, language_code=None)
+                await uow.commit()
+            toast_locale = normalize_language_code(callback.user_language_code)
+            toast = catalog_text(toast_locale, "cmd.language.cleared")
+        elif callback.data.startswith("lang:set:"):
+            chosen = callback.data.removeprefix("lang:set:")
+            if chosen not in supported_locales():
+                return
+            async with self._uow_factory() as uow:
+                await uow.users.set_language(user_id=user_id, language_code=chosen)
+                await uow.commit()
+            toast_locale = chosen
+            toast = catalog_text(
+                chosen, "cmd.language.applied", language=language_display_name(chosen)
+            )
+        else:
+            return
+        try:
+            await self._replies.answer_callback(
+                callback_query_id=callback.query_id,
+                text=toast,
+            )
+            refreshed = await self._refreshed_language_prompt(user_id, toast_locale)
+            await self._replies.edit_message(
+                chat_id=chat_id,
+                message_id=callback.message_id,
+                text=refreshed.text,
+                keyboard=refreshed.keyboard,
+            )
+        except TelegramSendError as exc:
+            logger.warning("language callback interaction failed: %s: %s", type(exc).__name__, exc)
+
+    async def _refreshed_language_prompt(self, user_id: int, locale: str) -> CommandResponse:
+        async with self._uow_factory() as uow:
+            return await language_prompt(uow, user_id=user_id, locale=locale)
+
+    async def handle_inbound(self, observation: InboundObservation, *, edited: bool) -> None:
+        telegram_in.debug(
+            'message received user_id=%s message_id=%s edited=%s text="%s"',
+            observation.user_id,
+            observation.telegram_message_id,
+            edited,
+            truncate_content(observation.body),
+        )
+
+        async with self._uow_factory() as uow:
+            result = await uow.journal.upsert_inbound(observation)
+            await uow.commit()
+
+        if not result.content_changed:
+            await self._processor.drain_pending()
+            return
+
+        if result.is_command:
+            async with self._uow_factory() as uow:
+                response = await command_response(
+                    uow,
+                    user_id=result.user_id,
+                    body=result.body,
+                    retry_outcome=result.retry_outcome,
+                    max_reply_chars=self._max_reply_chars,
+                    locale=result.locale,
+                )
+            await self._replies.send_and_record(
+                chat_id=result.chat_id,
+                user_id=result.user_id,
+                text=response.text,
+                keyboard=response.keyboard,
+            )
+            if result.retry_outcome is not None and result.retry_outcome.value == "requeued":
+                await self._processor.drain_pending()
+            return
+
+        await self._processor.drain_pending()

@@ -11,15 +11,13 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from alembic import command
-from journal_bot.config import Settings
-from journal_bot.main import build_application
-from journal_bot.persistence import (
-    EventRow,
-    MessageRow,
-    UserRow,
+from journal_bot.infrastructure.persistence.database import (
     create_engine_for_url,
     create_session_factory,
 )
+from journal_bot.infrastructure.persistence.models import EventRow, MessageRow, UserRow
+from journal_bot.interfaces.telegram.polling import build_application
+from journal_bot.shared.config import Settings
 from tests.helpers import CHAT_ID, TEST_TIMEZONE, USER_ID, FakeSender, ScriptedExtractor
 
 ROOT = Path(__file__).resolve().parents[1]

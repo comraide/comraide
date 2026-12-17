@@ -6,7 +6,8 @@ from types import SimpleNamespace
 import pytest
 from openai import APITimeoutError
 
-from journal_bot.extraction import ExtractionError, ExtractionInput, OpenAIEventExtractor
+from journal_bot.domain.extraction import ExtractionError, ExtractionInput
+from journal_bot.infrastructure.llm import OpenAIEventExtractor
 
 
 def make_extractor(*, structured_output: bool = True) -> OpenAIEventExtractor:

@@ -1,15 +1,14 @@
 from datetime import UTC, date, datetime
 
 import pytest
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.sql.expression import select
 from starlette.testclient import TestClient
 
-import journal_bot.create_admin as cli
-from journal_bot.admin_security import hash_password
-from journal_bot.persistence import AdminRow, EventRow, MessageRow, UserRow
-from journal_bot.web.app import create_app
+import journal_bot.interfaces.cli.create_admin as cli
+from journal_bot.infrastructure.persistence.models import AdminRow, EventRow, MessageRow, UserRow
+from journal_bot.infrastructure.security import hash_password
+from journal_bot.interfaces.web.app import create_app
 
 ADMIN_EMAIL = "admin@example.com"
 ADMIN_PASSWORD = "correct-horse-battery"
@@ -290,10 +289,10 @@ async def test_create_admin_account_persists_and_rejects_duplicates(
         assert admin.password_hash != "long-enough-password"
         assert admin.password_hash.startswith("$argon2")
 
-    with pytest.raises(IntegrityError):
-        await cli.create_admin_account(
-            "cli@example.com", "long-enough-password", session_factory=session_factory
-        )
+    duplicate = await cli.create_admin_account(
+        "cli@example.com", "long-enough-password", session_factory=session_factory
+    )
+    assert duplicate is None
 
 
 def test_create_admin_cli_input_validation(monkeypatch) -> None:

@@ -1,3 +1,3 @@
-from journal_bot.main import main
+from journal_bot.interfaces.telegram.polling import main
 
 main()

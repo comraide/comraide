@@ -5,16 +5,16 @@ from datetime import date, timedelta
 import pytest
 from sqlalchemy.exc import SQLAlchemyError
 
-import journal_bot.processing as processing
-from journal_bot.extraction import ExtractionError
-from journal_bot.main import build_application
-from journal_bot.persistence import (
-    InboundObservation,
+import journal_bot.infrastructure.persistence.repositories as repositories
+from journal_bot.domain.extraction import ExtractionError
+from journal_bot.domain.journal import InboundObservation
+from journal_bot.domain.ports import PersistenceError
+from journal_bot.infrastructure.persistence.database import (
     create_engine_for_url,
     create_session_factory,
-    upsert_inbound,
 )
-from journal_bot.reporting import stats_events
+from journal_bot.infrastructure.persistence.repositories import stats_events, upsert_inbound
+from journal_bot.interfaces.telegram.polling import build_application, dispatch_update
 from tests.conftest import fetch_events, fetch_messages, fetch_users, inbound_rows, outbound_rows
 from tests.helpers import (
     CHAT_ID,
@@ -46,10 +46,12 @@ async def test_a1_foreign_users_and_groups_are_not_persisted_or_sent_to_model(
     application, session_factory, extractor, sender
 ) -> None:
     at = utc_datetime(2026, 1, 1)
-    await application.handle_update(
-        make_update(update_id=1, message_id=1, text="Ran 5 km", sent_at=at, user_id=1000)
+    await dispatch_update(
+        application,
+        make_update(update_id=1, message_id=1, text="Ran 5 km", sent_at=at, user_id=1000),
     )
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=2,
             message_id=2,
@@ -57,7 +59,7 @@ async def test_a1_foreign_users_and_groups_are_not_persisted_or_sent_to_model(
             sent_at=at,
             chat_id=300,
             chat_type="group",
-        )
+        ),
     )
 
     assert await fetch_messages(session_factory) == []
@@ -69,13 +71,14 @@ async def test_a2_message_is_stored_once_and_successful_reply_is_archived(
     settings, application, session_factory, extractor, sender
 ) -> None:
     extractor.when("Started a workout", event_result(["workout"], {"phase": "start"}))
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=1,
             message_id=1,
             text="Started a workout",
             sent_at=utc_datetime(2026, 1, 1),
-        )
+        ),
     )
 
     inbound = await inbound_rows(session_factory)
@@ -102,13 +105,14 @@ async def test_a2_message_is_stored_once_and_successful_reply_is_archived(
     await restarted_application.recover_pending()
     assert len(await inbound_rows(session_factory)) == 1
     assert len(extractor.calls) == 1
-    await restarted_application.handle_update(
+    await dispatch_update(
+        restarted_application,
         make_update(
             update_id=2,
             message_id=2,
             text="/list workout 2026-01-01 2026-01-01",
             sent_at=utc_datetime(2026, 1, 1),
-        )
+        ),
     )
     assert "Started a workout" in sender.sent_texts[-1]
 
@@ -134,13 +138,14 @@ async def test_workout_message_produces_hierarchical_events(
             ],
         ),
     )
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=1,
             message_id=1,
             text=text,
             sent_at=utc_datetime(2026, 1, 1),
-        )
+        ),
     )
 
     events = await fetch_events(session_factory)
@@ -170,8 +175,8 @@ async def test_core_flow_edit_replaces_events_and_duplicate_delivery(
     extractor.when("Ran 5 km", event_result(["running"], {"distance_km": 5}))
     extractor.when("Ran 6 km", event_result(["running"], {"distance_km": 6}))
 
-    await application.handle_update(
-        make_update(update_id=1, message_id=1, text="Ran 5 km", sent_at=sent_at)
+    await dispatch_update(
+        application, make_update(update_id=1, message_id=1, text="Ran 5 km", sent_at=sent_at)
     )
     events = await fetch_events(session_factory)
     assert len(events) == 1
@@ -185,7 +190,7 @@ async def test_core_flow_edit_replaces_events_and_duplicate_delivery(
         edited=True,
         edit_at=sent_at + timedelta(minutes=5),
     )
-    await application.handle_update(edit)
+    await dispatch_update(application, edit)
     rows = await inbound_rows(session_factory)
     events = await fetch_events(session_factory)
     assert len(rows) == 1
@@ -199,7 +204,7 @@ async def test_core_flow_edit_replaces_events_and_duplicate_delivery(
     assert distance.total == 6
 
     calls_before_duplicate = len(extractor.calls)
-    await application.handle_update(edit)
+    await dispatch_update(application, edit)
     assert len(extractor.calls) == calls_before_duplicate
     assert len(await inbound_rows(session_factory)) == 1
 
@@ -218,8 +223,8 @@ async def test_a3_late_model_result_for_old_text_is_discarded(
     extractor.when("Ran 6 km", event_result(["running"], {"distance_km": 6}))
 
     async def send_original():
-        await application.handle_update(
-            make_update(update_id=1, message_id=1, text="Ran 5 km", sent_at=sent_at)
+        await dispatch_update(
+            application, make_update(update_id=1, message_id=1, text="Ran 5 km", sent_at=sent_at)
         )
 
     task = asyncio.create_task(send_original())
@@ -233,7 +238,7 @@ async def test_a3_late_model_result_for_old_text_is_discarded(
         edited=True,
         edit_at=sent_at + timedelta(minutes=5),
     )
-    await application.handle_update(edit)
+    await dispatch_update(application, edit)
     gate.set()
     await task
 
@@ -256,13 +261,15 @@ async def test_stale_model_failure_does_not_overwrite_newer_pending_edit(
     extractor.when("Ran 6 km", event_result(["running"], {"distance_km": 6}))
 
     task = asyncio.create_task(
-        application.handle_update(
-            make_update(update_id=1, message_id=1, text="Ran 5 km", sent_at=sent_at)
+        dispatch_update(
+            application,
+            make_update(update_id=1, message_id=1, text="Ran 5 km", sent_at=sent_at),
         )
     )
     await asyncio.sleep(0)
     await asyncio.sleep(0)
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=2,
             message_id=1,
@@ -270,7 +277,7 @@ async def test_stale_model_failure_does_not_overwrite_newer_pending_edit(
             sent_at=sent_at,
             edited=True,
             edit_at=sent_at + timedelta(minutes=5),
-        )
+        ),
     )
     gate.set()
     await task
@@ -289,10 +296,11 @@ async def test_a4_category_change_removes_old_events_and_keys(
     extractor.when("Ran 5 km", event_result(["running"], {"distance_km": 5}))
     extractor.when("Ate an apple", event_result(["food"], {"items": ["apple"]}))
 
-    await application.handle_update(
-        make_update(update_id=1, message_id=1, text="Ran 5 km", sent_at=sent_at)
+    await dispatch_update(
+        application, make_update(update_id=1, message_id=1, text="Ran 5 km", sent_at=sent_at)
     )
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=2,
             message_id=1,
@@ -300,7 +308,7 @@ async def test_a4_category_change_removes_old_events_and_keys(
             sent_at=sent_at,
             edited=True,
             edit_at=sent_at + timedelta(minutes=3),
-        )
+        ),
     )
 
     events = await fetch_events(session_factory)
@@ -319,10 +327,10 @@ async def test_a5_duplicates_unchanged_edits_stale_updates_and_equal_timestamp_t
     extractor.when("Ran 6 km", event_result(["running"], {"distance_km": 6}))
 
     original = make_update(update_id=1, message_id=1, text="Ran 5 km", sent_at=sent_at)
-    await application.handle_update(original)
+    await dispatch_update(application, original)
     calls = len(extractor.calls)
 
-    await application.handle_update(original)
+    await dispatch_update(application, original)
     assert len(extractor.calls) == calls
 
     unchanged_edit = make_update(
@@ -333,7 +341,7 @@ async def test_a5_duplicates_unchanged_edits_stale_updates_and_equal_timestamp_t
         edited=True,
         edit_at=sent_at + timedelta(minutes=2),
     )
-    await application.handle_update(unchanged_edit)
+    await dispatch_update(application, unchanged_edit)
     assert len(extractor.calls) == calls
 
     stale = make_update(
@@ -344,7 +352,7 @@ async def test_a5_duplicates_unchanged_edits_stale_updates_and_equal_timestamp_t
         edited=True,
         edit_at=sent_at + timedelta(minutes=1),
     )
-    await application.handle_update(stale)
+    await dispatch_update(application, stale)
     rows = await inbound_rows(session_factory)
     assert rows[0].body == "Ran 5 km"
 
@@ -356,7 +364,7 @@ async def test_a5_duplicates_unchanged_edits_stale_updates_and_equal_timestamp_t
         edited=True,
         edit_at=sent_at + timedelta(minutes=2),
     )
-    await application.handle_update(tie_edit)
+    await dispatch_update(application, tie_edit)
     rows = await inbound_rows(session_factory)
     assert rows[0].body == "Ran 6 km"
 
@@ -368,7 +376,7 @@ async def test_a5_duplicates_unchanged_edits_stale_updates_and_equal_timestamp_t
         edited=True,
         edit_at=sent_at + timedelta(minutes=2),
     )
-    await application.handle_update(older_tie)
+    await dispatch_update(application, older_tie)
     rows = await inbound_rows(session_factory)
     assert rows[0].body == "Ran 6 km"
 
@@ -382,14 +390,15 @@ async def test_a6_same_texts_are_independent_and_mixed_note_stays_journal(
         event_result(["journal"], {"details": ["walked 3 km", "ate an apple"]}),
     )
     at = utc_datetime(2026, 1, 1)
-    await application.handle_update(
-        make_update(update_id=1, message_id=1, text="Ran 5 km", sent_at=at)
+    await dispatch_update(
+        application, make_update(update_id=1, message_id=1, text="Ran 5 km", sent_at=at)
     )
-    await application.handle_update(
-        make_update(update_id=2, message_id=2, text="Ran 5 km", sent_at=at)
+    await dispatch_update(
+        application, make_update(update_id=2, message_id=2, text="Ran 5 km", sent_at=at)
     )
-    await application.handle_update(
-        make_update(update_id=3, message_id=3, text="Walked 3 km and ate an apple", sent_at=at)
+    await dispatch_update(
+        application,
+        make_update(update_id=3, message_id=3, text="Walked 3 km and ate an apple", sent_at=at),
     )
 
     events = await fetch_events(session_factory)
@@ -412,17 +421,18 @@ async def test_a7_stats_sums_numeric_keys_generically_with_coverage(
     extractor.when("Lunch", event_result(["food"], {"calories_kcal": 540}))
     at = utc_datetime(2026, 1, 1)
     for index, text in enumerate(["Ran 5 km", "Ran 6 km", "Lunch"], start=1):
-        await application.handle_update(
-            make_update(update_id=index, message_id=index, text=text, sent_at=at)
+        await dispatch_update(
+            application, make_update(update_id=index, message_id=index, text=text, sent_at=at)
         )
 
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=10,
             message_id=10,
             text="/stats running 2026-01-01 2026-01-01",
             sent_at=at,
-        )
+        ),
     )
     reply = sender.sent_texts[-1]
     assert "Records: 2" in reply
@@ -442,12 +452,14 @@ async def test_a8_model_gets_original_send_datetime_even_after_next_day_edit(
         event_result(["running"], {"distance_km": 5}, event_date="2025-12-31"),
     )
 
-    await application.handle_update(
-        make_update(update_id=1, message_id=1, text="Yesterday I ran 5 km", sent_at=sent_at)
+    await dispatch_update(
+        application,
+        make_update(update_id=1, message_id=1, text="Yesterday I ran 5 km", sent_at=sent_at),
     )
     assert extractor.calls[0].reference_datetime.date() == date(2026, 1, 1)
 
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=2,
             message_id=1,
@@ -455,7 +467,7 @@ async def test_a8_model_gets_original_send_datetime_even_after_next_day_edit(
             sent_at=sent_at,
             edited=True,
             edit_at=sent_at + timedelta(days=1),
-        )
+        ),
     )
     assert extractor.calls[-1].reference_datetime.date() == date(2026, 1, 1)
 
@@ -471,26 +483,28 @@ async def test_a9_model_timeout_preserves_text_and_retry_counts_event_once(
             event_result(["running"], {"distance_km": 5}),
         ],
     )
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=1,
             message_id=1,
             text="Ran 5 km",
             sent_at=utc_datetime(2026, 1, 1),
-        )
+        ),
     )
     rows = await inbound_rows(session_factory)
     assert rows[0].status == "failed"
     assert sender.sent_texts[-1].startswith("Text saved, but analysis failed")
 
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=2,
             message_id=2,
             text="/retry",
             sent_at=utc_datetime(2026, 1, 1, minute=5),
             reply_to_message_id=1,
-        )
+        ),
     )
     rows = await inbound_rows(session_factory)
     events = await fetch_events(session_factory)
@@ -504,13 +518,14 @@ async def test_malformed_model_output_marks_failure_without_losing_text(
     application, session_factory, extractor, sender
 ) -> None:
     extractor.when("Ran", ExtractionError("model_invalid_schema", retryable=False))
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=1,
             message_id=1,
             text="Ran 5 km",
             sent_at=utc_datetime(2026, 1, 1),
-        )
+        ),
     )
     rows = await inbound_rows(session_factory)
     assert rows[0].status == "failed"
@@ -523,8 +538,8 @@ async def test_a10_questions_commands_and_replies_are_archived_but_not_counted(
 ) -> None:
     extractor.when("How much did I run", no_event_result())
     at = utc_datetime(2026, 1, 1)
-    await application.handle_update(
-        make_update(update_id=1, message_id=1, text="How much did I run?", sent_at=at)
+    await dispatch_update(
+        application, make_update(update_id=1, message_id=1, text="How much did I run?", sent_at=at)
     )
     rows = await inbound_rows(session_factory)
     events = await fetch_events(session_factory)
@@ -533,8 +548,8 @@ async def test_a10_questions_commands_and_replies_are_archived_but_not_counted(
     assert sender.sent_texts[-1] == "Saved without an event. Commands: /help, /list, /stats."
 
     inbound_before = len(await inbound_rows(session_factory))
-    await application.handle_update(
-        make_update(update_id=2, message_id=2, text="/help", sent_at=at)
+    await dispatch_update(
+        application, make_update(update_id=2, message_id=2, text="/help", sent_at=at)
     )
     inbound_rows_after = await inbound_rows(session_factory)
     assert len(inbound_rows_after) == inbound_before + 1
@@ -587,21 +602,23 @@ async def test_known_tags_are_suggested_to_the_model_for_three_months(
     extractor.when("Ran 5 km", event_result(["running"], {"distance_km": 5}))
     extractor.when("Read 30 pages", event_result(["reading"], {"pages": 30}))
 
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=1,
             message_id=1,
             text="Ran 5 km",
             sent_at=utc_datetime(2026, 1, 1),
-        )
+        ),
     )
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=2,
             message_id=2,
             text="Read 30 pages",
             sent_at=utc_datetime(2026, 1, 2),
-        )
+        ),
     )
 
     assert len(extractor.calls) == 2
@@ -616,13 +633,14 @@ async def test_measurements_pass_through_in_original_units(
         "Ran 5 miles",
         event_result(["running"], {"distance_mi": 5, "duration_min": 40}),
     )
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=1,
             message_id=1,
             text="Ran 5 miles",
             sent_at=utc_datetime(2026, 1, 1),
-        )
+        ),
     )
     events = await fetch_events(session_factory)
     assert events[0].data == {"distance_mi": 5, "duration_min": 40}
@@ -641,7 +659,8 @@ async def test_a12_empty_allowlist_allows_and_isolates_multiple_users(
     extractor.when("Ran", event_result(["running"], {"distance_km": 5}))
     extractor.when("Ate", event_result(["food"], {"calories_kcal": 300}))
     at = utc_datetime(2026, 1, 1)
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=1,
             message_id=1,
@@ -649,9 +668,10 @@ async def test_a12_empty_allowlist_allows_and_isolates_multiple_users(
             sent_at=at,
             user_id=42,
             chat_id=42,
-        )
+        ),
     )
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=2,
             message_id=1,
@@ -659,7 +679,7 @@ async def test_a12_empty_allowlist_allows_and_isolates_multiple_users(
             sent_at=at,
             user_id=43,
             chat_id=43,
-        )
+        ),
     )
 
     users = await fetch_users(session_factory)
@@ -685,7 +705,8 @@ async def test_a12_empty_allowlist_allows_and_isolates_multiple_users(
     assert stats42.count == 1
     assert stats43.count == 0
 
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=3,
             message_id=2,
@@ -693,7 +714,7 @@ async def test_a12_empty_allowlist_allows_and_isolates_multiple_users(
             sent_at=at,
             user_id=43,
             chat_id=43,
-        )
+        ),
     )
     assert sender.sent_texts[-1] == "No records"
 
@@ -710,7 +731,8 @@ async def test_a13_non_empty_allowlist_accepts_listed_users_and_ignores_unlisted
     )
     extractor.when("Ran", event_result(["running"], {"distance_km": 5}))
     at = utc_datetime(2026, 1, 1)
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=1,
             message_id=1,
@@ -718,9 +740,10 @@ async def test_a13_non_empty_allowlist_accepts_listed_users_and_ignores_unlisted
             sent_at=at,
             user_id=43,
             chat_id=43,
-        )
+        ),
     )
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=2,
             message_id=1,
@@ -728,7 +751,7 @@ async def test_a13_non_empty_allowlist_accepts_listed_users_and_ignores_unlisted
             sent_at=at,
             user_id=1000,
             chat_id=1000,
-        )
+        ),
     )
 
     users = await fetch_users(session_factory)
@@ -741,42 +764,45 @@ async def test_a14_automatic_language_sources_only_fill_an_empty_preference(
 ) -> None:
     extractor.when("Ran", event_result(["running"], {"distance_km": 5}))
     at = utc_datetime(2026, 1, 1)
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=1,
             message_id=1,
             text="Ran 5 km",
             sent_at=at,
             language_code="ru-RU",
-        )
+        ),
     )
     users = await fetch_users(session_factory)
     assert users[0].language_code == "ru-RU"
     assert sender.sent_texts[-1].startswith("Saved:")
 
     # A NULL telegram value never erases a stored preference.
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=2,
             message_id=2,
             text="Ran 5 km",
             sent_at=at,
             language_code=None,
-        )
+        ),
     )
     users = await fetch_users(session_factory)
     assert users[0].language_code == "ru-RU"
 
     # A changed telegram value does not overwrite a non-empty preference either:
     # automatic sources only fill emptiness; manual choice happens through /language.
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=3,
             message_id=3,
             text="Ran 5 km",
             sent_at=at,
             language_code="de",
-        )
+        ),
     )
     users = await fetch_users(session_factory)
     assert users[0].language_code == "ru-RU"
@@ -789,14 +815,15 @@ async def test_detected_non_english_language_fills_an_empty_preference(
         "пробежал",
         event_result(["running"], {"distance_km": 5}, language="ru"),
     )
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=1,
             message_id=1,
             text="Я пробежал 5 км",
             sent_at=utc_datetime(2026, 1, 1),
             language_code=None,
-        )
+        ),
     )
     users = await fetch_users(session_factory)
     assert users[0].language_code == "ru"
@@ -807,14 +834,15 @@ async def test_detected_english_never_fills_the_preference(
     application, session_factory, extractor, sender
 ) -> None:
     extractor.when("Ran", event_result(["running"], {"distance_km": 5}, language="en"))
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=1,
             message_id=1,
             text="Ran 5 km",
             sent_at=utc_datetime(2026, 1, 1),
             language_code=None,
-        )
+        ),
     )
     users = await fetch_users(session_factory)
     assert users[0].language_code is None
@@ -824,14 +852,15 @@ async def test_unsupported_detected_language_is_stored_raw_but_replies_fall_back
     application, session_factory, extractor, sender
 ) -> None:
     extractor.when("Corri", event_result(["running"], {"distance_km": 5}, language="es"))
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=1,
             message_id=1,
             text="Corri 5 km",
             sent_at=utc_datetime(2026, 1, 1),
             language_code=None,
-        )
+        ),
     )
     users = await fetch_users(session_factory)
     assert users[0].language_code == "es"
@@ -848,25 +877,27 @@ async def test_reply_uses_detected_message_language_over_stored_locale(
     )
     extractor.when("Ran", event_result(["running"], {"distance_km": 5}, language="en"))
     at = utc_datetime(2026, 1, 1)
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=1,
             message_id=1,
             text="Ran 5 km",
             sent_at=at,
             language_code="en",
-        )
+        ),
     )
     assert sender.sent_texts[-1].startswith("Saved:")
     # The stored locale is English, but the message is Russian: the answer is Russian.
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=2,
             message_id=2,
             text="Я пробежал 5 км",
             sent_at=at,
             language_code="en",
-        )
+        ),
     )
     assert sender.sent_texts[-1].startswith("Сохранено:")
     # The detected language did not overwrite the filled English preference.
@@ -879,11 +910,13 @@ async def test_language_command_keyboard_and_manual_choice_is_sticky(
 ) -> None:
     extractor.when("Ran", event_result(["running"], {"distance_km": 5}, language="en"))
     at = utc_datetime(2026, 1, 1)
-    await application.handle_update(
-        make_update(update_id=1, message_id=1, text="Ran 5 km", sent_at=at, language_code="en")
+    await dispatch_update(
+        application,
+        make_update(update_id=1, message_id=1, text="Ran 5 km", sent_at=at, language_code="en"),
     )
-    await application.handle_update(
-        make_update(update_id=2, message_id=2, text="/language", sent_at=at, language_code="en")
+    await dispatch_update(
+        application,
+        make_update(update_id=2, message_id=2, text="/language", sent_at=at, language_code="en"),
     )
     assert "Interface language" in sender.sent_texts[-1]
     keyboard = sender.sent_keyboards[-1]
@@ -898,8 +931,8 @@ async def test_language_command_keyboard_and_manual_choice_is_sticky(
 
     # The user taps Russian: the preference is written, toasted in Russian and the
     # keyboard message is refreshed.
-    await application.handle_update(
-        make_callback_update(update_id=3, data="lang:set:ru", language_code="en")
+    await dispatch_update(
+        application, make_callback_update(update_id=3, data="lang:set:ru", language_code="en")
     )
     users = await fetch_users(session_factory)
     assert users[0].language_code == "ru"
@@ -911,14 +944,15 @@ async def test_language_command_keyboard_and_manual_choice_is_sticky(
         "пробежал",
         event_result(["running"], {"distance_km": 5}, language="ru"),
     )
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=4,
             message_id=4,
             text="Ran 5 km",
             sent_at=at,
             language_code="en",
-        )
+        ),
     )
     users = await fetch_users(session_factory)
     assert users[0].language_code == "ru"
@@ -926,8 +960,8 @@ async def test_language_command_keyboard_and_manual_choice_is_sticky(
     assert sender.sent_texts[-1].startswith("Saved:")
 
     # Resetting clears the preference so automatic sources can fill it again.
-    await application.handle_update(
-        make_callback_update(update_id=5, data="lang:reset", language_code="en")
+    await dispatch_update(
+        application, make_callback_update(update_id=5, data="lang:reset", language_code="en")
     )
     users = await fetch_users(session_factory)
     assert users[0].language_code is None
@@ -943,14 +977,15 @@ async def test_a15_russian_flow_uses_russian_prompt_and_copy(
             ["running"], {"distance_km": 5, "duration_min": 27}, "2025-12-31", language="ru"
         ),
     )
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=1,
             message_id=1,
             text="Вчера я пробежал 5 км за 27 минут",
             sent_at=utc_datetime(2026, 1, 1),
             language_code="ru",
-        )
+        ),
     )
 
     events = await fetch_events(session_factory)
@@ -970,20 +1005,22 @@ async def test_russian_failure_and_retry_copy_is_localized(application, sender, 
             event_result(["journal"], {}, language="ru"),
         ],
     )
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=1,
             message_id=1,
             text="Временная ошибка",
             sent_at=sent_at,
             language_code="ru",
-        )
+        ),
     )
     assert sender.sent_texts[-1] == (
         "Текст сохранён, но анализ не удался. Отредактируйте сообщение или повторите анализ"
     )
 
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=2,
             message_id=2,
@@ -991,7 +1028,7 @@ async def test_russian_failure_and_retry_copy_is_localized(application, sender, 
             sent_at=sent_at + timedelta(minutes=1),
             language_code="ru",
             reply_to_message_id=1,
-        )
+        ),
     )
     assert "Повторяю анализ." in sender.sent_texts
     assert sender.sent_texts[-1].startswith("Обновлено:")
@@ -1009,7 +1046,8 @@ async def test_retry_does_not_target_another_users_failed_message(
     )
     extractor.when("fail me", ExtractionError("model_api_error", retryable=False))
     at = utc_datetime(2026, 1, 1)
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=1,
             message_id=1,
@@ -1017,12 +1055,13 @@ async def test_retry_does_not_target_another_users_failed_message(
             sent_at=at,
             user_id=42,
             chat_id=42,
-        )
+        ),
     )
     rows = await inbound_rows(session_factory)
     assert rows[0].status == "failed"
 
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=2,
             message_id=1,
@@ -1031,7 +1070,7 @@ async def test_retry_does_not_target_another_users_failed_message(
             user_id=43,
             chat_id=43,
             reply_to_message_id=1,
-        )
+        ),
     )
     rows = await inbound_rows(session_factory)
     targets = [row for row in rows if row.body == "fail me"]
@@ -1041,13 +1080,14 @@ async def test_retry_does_not_target_another_users_failed_message(
 
 
 async def test_invalid_command_period_gets_example(application, sender) -> None:
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=1,
             message_id=1,
             text="/stats nonsense",
             sent_at=utc_datetime(2026, 1, 1),
-        )
+        ),
     )
     assert sender.sent_texts[-1].startswith("Usage: /stats <tag>")
 
@@ -1057,13 +1097,14 @@ async def test_send_failure_does_not_invalidate_committed_event(
 ) -> None:
     extractor.when("Ran", event_result(["running"], {"distance_km": 5}))
     sender.fail_next = True
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=1,
             message_id=1,
             text="Ran 5 km",
             sent_at=utc_datetime(2026, 1, 1),
-        )
+        ),
     )
     rows = await inbound_rows(session_factory)
     events = await fetch_events(session_factory)
@@ -1085,14 +1126,15 @@ async def test_database_failure_prevents_reply_and_inference(settings, extractor
         extractor=extractor,
     )
     try:
-        with pytest.raises(SQLAlchemyError):
-            await bad_application.handle_update(
+        with pytest.raises(PersistenceError):
+            await dispatch_update(
+                bad_application,
                 make_update(
                     update_id=1,
                     message_id=1,
                     text="Ran 5 km",
                     sent_at=utc_datetime(2026, 1, 1),
-                )
+                ),
             )
     finally:
         await bad_engine.dispose()
@@ -1113,7 +1155,7 @@ async def test_redelivery_after_post_intake_database_failure_resumes_pending(
         sent_at=utc_datetime(2026, 1, 1),
     )
     extractor.when("Ran", event_result(["running"], {"distance_km": 5}))
-    original_apply = processing.apply_extraction_result
+    original_apply = repositories.apply_extraction_result
     failed = False
 
     async def fail_first_apply(*args, **kwargs):
@@ -1123,13 +1165,13 @@ async def test_redelivery_after_post_intake_database_failure_resumes_pending(
             raise SQLAlchemyError("injected post-intake failure")
         return await original_apply(*args, **kwargs)
 
-    monkeypatch.setattr(processing, "apply_extraction_result", fail_first_apply)
-    with pytest.raises(SQLAlchemyError):
-        await application.handle_update(update)
+    monkeypatch.setattr(repositories, "apply_extraction_result", fail_first_apply)
+    with pytest.raises(PersistenceError):
+        await dispatch_update(application, update)
     rows = await inbound_rows(session_factory)
     assert rows[0].status == "pending"
 
-    await application.handle_update(update)
+    await dispatch_update(application, update)
     rows = await inbound_rows(session_factory)
     events = await fetch_events(session_factory)
     assert rows[0].status == "ready"
@@ -1138,13 +1180,14 @@ async def test_redelivery_after_post_intake_database_failure_resumes_pending(
 
 
 async def test_retry_without_valid_target_gets_instruction(application, sender) -> None:
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=1,
             message_id=1,
             text="/retry",
             sent_at=utc_datetime(2026, 1, 1),
-        )
+        ),
     )
     assert sender.sent_texts[-1] == "Send /retry as a reply to your unanalyzed message."
 
@@ -1183,13 +1226,14 @@ async def test_debug_logging_emits_truncated_colored_categories(
     long_text = "x" * 250
     extractor.when(long_text, event_result(["journal"], {}))
     with caplog.at_level(logging.DEBUG):
-        await application.handle_update(
+        await dispatch_update(
+            application,
             make_update(
                 update_id=1,
                 message_id=1,
                 text=long_text,
                 sent_at=utc_datetime(2026, 1, 1),
-            )
+            ),
         )
 
     inbound = [r for r in caplog.records if r.name == "journal_bot.telegram.in"]
@@ -1215,13 +1259,14 @@ async def test_info_level_does_not_emit_content_entries(
 ) -> None:
     extractor.when("Ran 5 km", event_result(["running"], {"distance_km": 5}))
     with caplog.at_level(logging.INFO):
-        await application.handle_update(
+        await dispatch_update(
+            application,
             make_update(
                 update_id=1,
                 message_id=1,
                 text="Ran 5 km",
                 sent_at=utc_datetime(2026, 1, 1),
-            )
+            ),
         )
 
     content_loggers = {
@@ -1242,13 +1287,14 @@ async def test_multiple_root_events_produce_multiple_confirmation_lines(
             root_payload(["food"], {"calories_kcal": 540}),
         ),
     )
-    await application.handle_update(
+    await dispatch_update(
+        application,
         make_update(
             update_id=1,
             message_id=1,
             text="busy day",
             sent_at=utc_datetime(2026, 1, 1),
-        )
+        ),
     )
     events = await fetch_events(session_factory)
     assert len(events) == 2
