@@ -535,9 +535,9 @@ async def test_a10_questions_commands_and_replies_are_archived_but_not_counted(
     assert len(outbound) == 4
     assert [row.status for row in inbound] == ["ready", "ignored", "ignored", "ignored"]
     assert all(row.status == "ignored" for row in outbound)
-    assert "Found records: 1" in sender.sent_texts[-2]
+    assert "Found record: 1" in sender.sent_texts[-2]
     assert "Ran 5 km" in sender.sent_texts[-2]
-    assert "Records: 1" in sender.sent_texts[-1]
+    assert "Record: 1" in sender.sent_texts[-1]
     assert "How much did I run" not in sender.sent_texts[-2]
     summary = await activity_stats(session_factory, date(2026, 1, 1))
     assert summary.count == 1
@@ -560,6 +560,7 @@ async def test_a11_restart_recovery_processes_interrupted_pending_row(
                 source_changed_at   = sent_at,
                 update_id           = 1,
                 timezone            = TEST_TIMEZONE,
+                language_code       = "en",
                 reply_to_message_id = None,
             ),
         )
@@ -716,6 +717,160 @@ async def test_a13_non_empty_allowlist_accepts_listed_users_and_ignores_unlisted
     assert len(inbound) == 2
     assert len(extractor.calls) == 2
     assert len(sender.sent_texts) == 2
+
+
+async def test_a14_language_code_is_stored_updated_and_falls_back(
+    application, session_factory, sender, extractor
+) -> None:
+    sent_at = utc_datetime(2026, 1, 1)
+    await application.handle_update(
+        make_update(
+            update_id     = 1,
+            message_id    = 1,
+            text          = "/help",
+            sent_at       = sent_at,
+            language_code = None,
+        )
+    )
+    users = await fetch_users(session_factory)
+    assert len(users) == 1
+    assert users[0].language_code is None
+    assert sender.sent_texts[-1].startswith("This is a personal journal")
+
+    await application.handle_update(
+        make_update(
+            update_id     = 2,
+            message_id    = 2,
+            text          = "/help",
+            sent_at       = sent_at + timedelta(minutes=1),
+            language_code = "ru",
+        )
+    )
+    users = await fetch_users(session_factory)
+    assert len(users) == 1
+    assert users[0].language_code == "ru"
+    assert sender.sent_texts[-1].startswith("Это личный дневник")
+
+    replies_before_edit = len(sender.sent_texts)
+    await application.handle_update(
+        make_update(
+            update_id     = 3,
+            message_id    = 2,
+            text          = "/help",
+            sent_at       = sent_at + timedelta(minutes=1),
+            edited        = True,
+            edit_at       = sent_at + timedelta(minutes=2),
+            language_code = "ru-RU",
+        )
+    )
+    users = await fetch_users(session_factory)
+    assert len(users) == 1
+    assert users[0].language_code == "ru-RU"
+    assert len(sender.sent_texts) == replies_before_edit
+
+    await application.handle_update(
+        make_update(
+            update_id     = 4,
+            message_id    = 3,
+            text          = "/help",
+            sent_at       = sent_at + timedelta(minutes=3),
+            language_code = "ru-RU",
+        )
+    )
+    users = await fetch_users(session_factory)
+    assert users[0].language_code == "ru-RU"
+    assert sender.sent_texts[-1].startswith("This is a personal journal")
+
+    await application.handle_update(
+        make_update(
+            update_id     = 5,
+            message_id    = 4,
+            text          = "/help",
+            sent_at       = sent_at + timedelta(minutes=4),
+            language_code = None,
+        )
+    )
+    users = await fetch_users(session_factory)
+    assert users[0].language_code is None
+    assert sender.sent_texts[-1].startswith("This is a personal journal")
+    assert extractor.calls == []
+
+
+async def test_a15_russian_activity_uses_locale_prompt_and_deterministic_metric_parsing(
+    application, session_factory, extractor, sender
+) -> None:
+    sent_at = utc_datetime(2026, 1, 1)
+    extractor.when(
+        "Вчера я пробежал",
+        event_result("activity", {"kind": "running"}),
+    )
+    await application.handle_update(
+        make_update(
+            update_id     = 1,
+            message_id    = 1,
+            text          = "Вчера я пробежал 5 км за 27 минут",
+            sent_at       = sent_at,
+            language_code = "ru",
+        )
+    )
+
+    users = await fetch_users(session_factory)
+    row   = (await inbound_rows(session_factory))[0]
+    assert users[0].language_code == "ru"
+    assert extractor.calls[0].locale == "ru"
+    assert row.event_date == date(2025, 12, 31)
+    assert row.data == {"kind": "running", "distance_m": 5000, "duration_s": 1620}
+    assert sender.sent_texts[-1] == "Сохранено: бег | 5 км | 27 мин"  # noqa: RUF001
+
+    await application.handle_update(
+        make_update(
+            update_id     = 2,
+            message_id    = 2,
+            text          = "/stats activity 2025-12-31 2025-12-31",
+            sent_at       = sent_at + timedelta(minutes=1),
+            language_code = "ru",
+        )
+    )
+    assert "Дистанция: 5 км" in sender.sent_texts[-1]
+    assert "Длительность: 27 мин" in sender.sent_texts[-1]
+
+
+async def test_russian_failure_and_retry_copy_is_localized(
+    application, sender, extractor
+) -> None:
+    sent_at = utc_datetime(2026, 1, 1)
+    extractor.when(
+        "Временная ошибка",
+        [
+            ExtractionError("model_api_error", retryable=False),
+            event_result("journal", {}),
+        ],
+    )
+    await application.handle_update(
+        make_update(
+            update_id     = 1,
+            message_id    = 1,
+            text          = "Временная ошибка",
+            sent_at       = sent_at,
+            language_code = "ru",
+        )
+    )
+    assert sender.sent_texts[-1] == (
+        "Текст сохранён, но анализ не удался. Отредактируйте сообщение или повторите анализ"
+    )
+
+    await application.handle_update(
+        make_update(
+            update_id           = 2,
+            message_id          = 2,
+            text                = "/retry",
+            sent_at             = sent_at + timedelta(minutes=1),
+            language_code       = "ru",
+            reply_to_message_id = 1,
+        )
+    )
+    assert "Повторяю анализ." in sender.sent_texts
+    assert sender.sent_texts[-1] == "Обновлено: заметка"
 
 
 async def test_retry_does_not_target_another_users_failed_message(
@@ -904,6 +1059,7 @@ async def test_concurrent_duplicate_intake_commits_one_row(session_factory) -> N
         source_changed_at   = sent_at,
         update_id           = 1,
         timezone            = TEST_TIMEZONE,
+        language_code       = "en",
         reply_to_message_id = None,
     )
 

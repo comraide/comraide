@@ -24,8 +24,13 @@ def completion_with_content(content: str) -> object:
     return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
 
 
-def extraction_input(text: str = "text") -> ExtractionInput:
-    return ExtractionInput(text=text, reference_date=date(2026, 1, 1), timezone="UTC")
+def extraction_input(text: str = "text", *, locale: str = "en") -> ExtractionInput:
+    return ExtractionInput(
+        text           = text,
+        reference_date = date(2026, 1, 1),
+        timezone       = "UTC",
+        locale         = locale,
+    )
 
 
 @pytest.mark.asyncio
@@ -53,7 +58,29 @@ async def test_mocked_valid_response_validates_pipeline(monkeypatch: pytest.Monk
         "reference_date": "2026-01-01",
         "timezone": "UTC",
     }
+    assert str(messages[0]["content"]).startswith("You extract one personal journal event")
     assert captured["max_completion_tokens"] == 500
+    await extractor.aclose()
+
+
+@pytest.mark.asyncio
+async def test_russian_locale_selects_russian_extraction_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    extractor = make_extractor()
+    payload   = {"event_type": None, "event_date": None, "data": {}}
+    captured: dict[str, object] = {}
+
+    async def fake_create(**kwargs: object) -> object:
+        captured.update(kwargs)
+        return completion_with_content(json.dumps(payload))
+
+    monkeypatch.setattr(extractor._client.chat.completions, "create", fake_create)
+    await extractor.extract(extraction_input("Вчера я пробежал 5 км", locale="ru"))
+
+    messages = captured["messages"]
+    assert str(messages[0]["content"]).startswith("Вы извлекаете одно событие личного дневника")
+    assert json.loads(messages[1]["content"])["text"] == "Вчера я пробежал 5 км"
     await extractor.aclose()
 
 

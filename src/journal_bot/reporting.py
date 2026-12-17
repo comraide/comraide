@@ -6,6 +6,8 @@ from typing import Literal
 from sqlalchemy import ColumnElement, Numeric, case, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from journal_bot.i18n import catalog_plural, catalog_text
+from journal_bot.number_format import decimal_text
 from journal_bot.persistence import Direction, MessageRow, MessageStatus
 
 EventType = Literal["workout", "activity", "food", "journal"]
@@ -129,70 +131,98 @@ async def stats_events(
     )
 
 
-def format_decimal(value: Decimal, *, unit: str) -> str:
-    normalized = value.normalize()
-    if normalized == normalized.to_integral():
-        rendered = str(normalized.quantize(Decimal("1")))
-    else:
-        rendered = format(normalized, "f").rstrip("0").rstrip(".")
-    return f"{rendered} {unit}"
+def format_decimal(value: Decimal, *, unit: str, locale: str) -> str:
+    return f"{decimal_text(value, locale=locale)} {unit}"
 
 
-def format_duration(seconds: Decimal) -> str:
+def format_duration(seconds: Decimal, *, locale: str) -> str:
+    minute_unit = catalog_text(locale, "unit.minute")
     if seconds < 60:
-        return format_decimal(seconds, unit="s")
+        return format_decimal(seconds, unit=catalog_text(locale, "unit.second"), locale=locale)
     if seconds % 3600 == 0:
-        return format_decimal(seconds / 3600, unit="h")
+        return format_decimal(seconds / 3600, unit=catalog_text(locale, "unit.hour"), locale=locale)
     if seconds % 60 == 0:
-        return format_decimal(seconds / 60, unit="min")
-    return format_decimal((seconds / 60).quantize(Decimal("0.1")), unit="min")
+        return format_decimal(seconds / 60, unit=minute_unit, locale=locale)
+    minutes = (seconds / 60).quantize(Decimal("0.1"))
+    return format_decimal(minutes, unit=minute_unit, locale=locale)
 
 
-def format_distance(meters: Decimal) -> str:
+def format_distance(meters: Decimal, *, locale: str) -> str:
+    kilometer_unit = catalog_text(locale, "unit.kilometer")
     if meters >= 1000 and meters % 1000 == 0:
-        return format_decimal(meters / 1000, unit="km")
+        return format_decimal(meters / 1000, unit=kilometer_unit, locale=locale)
     if meters >= 1000:
-        return format_decimal((meters / 1000).quantize(Decimal("0.01")), unit="km")
-    return format_decimal(meters, unit="m")
+        kilometers = (meters / 1000).quantize(Decimal("0.01"))
+        return format_decimal(kilometers, unit=kilometer_unit, locale=locale)
+    return format_decimal(meters, unit=catalog_text(locale, "unit.meter"), locale=locale)
 
 
-def _with_coverage(rendered: str, present: int, total: int) -> str:
+def _with_coverage(rendered: str, present: int, total: int, *, locale: str) -> str:
     if present == 0:
-        return "no data"
-    return f"{rendered}; data available for {present} of {total} records"
+        return catalog_text(locale, "stats.no_data")
+    return catalog_plural(
+        locale,
+        "stats.coverage",
+        "stats.coverage_plural",
+        total,
+        rendered = rendered,
+        present  = present,
+        total    = total,
+    )
 
 
-def format_stats(event_type: str, summary: StatsSummary) -> str:
+def format_stats(event_type: str, summary: StatsSummary, *, locale: str) -> str:
     if summary.count == 0:
-        return "No records"
-    lines = [f"Records: {summary.count}"]
+        return catalog_text(locale, "stats.no_records")
+    lines = [
+        catalog_plural(locale, "stats.records", "stats.records_plural", summary.count)
+    ]
     if event_type == "activity":
         distance = _with_coverage(
-            format_distance(summary.distance_m_total), summary.distance_m_count, summary.count
+            format_distance(summary.distance_m_total, locale=locale),
+            summary.distance_m_count,
+            summary.count,
+            locale = locale,
         )
         duration = _with_coverage(
-            format_duration(summary.duration_s_total), summary.duration_s_count, summary.count
+            format_duration(summary.duration_s_total, locale=locale),
+            summary.duration_s_count,
+            summary.count,
+            locale = locale,
         )
-        lines.append(f"Distance: {distance}")
-        lines.append(f"Duration: {duration}")
+        lines.append(catalog_text(locale, "stats.distance_line", value=distance))
+        lines.append(catalog_text(locale, "stats.duration_line", value=duration))
     elif event_type == "food":
         calories = _with_coverage(
-            format_decimal(summary.calories_kcal_total, unit="kcal"),
+            format_decimal(
+                summary.calories_kcal_total,
+                unit   = catalog_text(locale, "unit.kilocalorie"),
+                locale = locale,
+            ),
             summary.calories_kcal_count,
             summary.count,
+            locale = locale,
         )
-        lines.append(f"Calories: {calories}")
+        lines.append(catalog_text(locale, "stats.calories_line", value=calories))
     elif event_type == "workout":
-        lines.append(f"Workout starts: {summary.workout_start_count}")
+        lines.append(
+            catalog_text(locale, "stats.workout_starts_line", count=summary.workout_start_count)
+        )
     return "\n".join(lines)
 
 
-def format_list(events: list[ListedEvent], total: int, *, max_chars: int) -> str:
+def format_list(
+    events: list[ListedEvent],
+    total:  int,
+    *,
+    max_chars: int,
+    locale:    str,
+) -> str:
     if total == 0:
-        return "No records"
-    header = f"Found records: {total}"
+        return catalog_text(locale, "stats.no_records")
+    header = catalog_plural(locale, "list.found_records", "list.found_records_plural", total)
     if len(events) < total:
-        header += f" (showing latest {len(events)})"
+        header += " " + catalog_text(locale, "list.showing_latest", shown=len(events))
     lines = [header]
     for event in events:
         compact_body = " ".join(event.body.split())
@@ -200,5 +230,5 @@ def format_list(events: list[ListedEvent], total: int, *, max_chars: int) -> str
     rendered = "\n".join(lines)
     if len(rendered) <= max_chars:
         return rendered
-    suffix = "\n..."
+    suffix = catalog_text(locale, "format.list_truncation_suffix")
     return rendered[: max_chars - len(suffix)].rstrip() + suffix

@@ -20,6 +20,7 @@ class EvalCase:
     expected_type:        str | None
     expected_date:        date | None
     expected_data_subset: dict[str, object]
+    locale:               str = "en"
 
 
 CASES = [
@@ -63,6 +64,15 @@ CASES = [
         expected_date        = None,
         expected_data_subset = {},
     ),
+    EvalCase(
+        name                 = "russian_activity_yesterday",
+        text                 = "Вчера я пробежал 5 км за 27 минут",
+        reference_date       = date(2026, 1, 1),
+        expected_type        = "activity",
+        expected_date        = date(2025, 12, 31),
+        expected_data_subset = {"kind": "running", "distance_m": 5000, "duration_s": 1620},
+        locale               = "ru",
+    ),
 ]
 
 
@@ -98,6 +108,7 @@ async def run_evaluation() -> int:
                         text           = case.text,
                         reference_date = case.reference_date,
                         timezone       = settings.timezone,
+                        locale         = case.locale,
                     )
                 )
             except ExtractionError as exc:

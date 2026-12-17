@@ -28,6 +28,7 @@ from sqlalchemy.sql.expression import select
 from sqlalchemy.types import DateTime
 
 from journal_bot.dates import ensure_aware_utc
+from journal_bot.i18n import normalize_language_code
 
 
 class Base(DeclarativeBase):
@@ -63,7 +64,8 @@ OR (status <> 'ready' AND event_type IS NULL AND event_date IS NULL)
 class UserRow(Base):
     __tablename__ = "users"
 
-    telegram_user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    telegram_user_id: Mapped[int]        = mapped_column(BigInteger, primary_key=True)
+    language_code:    Mapped[str | None] = mapped_column(String(32), nullable=True)
 
 
 class MessageRow(Base):
@@ -131,6 +133,7 @@ class InboundObservation:
     source_changed_at:   datetime
     update_id:           int | None
     timezone:            str
+    language_code:       str | None
     reply_to_message_id: int | None
 
 
@@ -143,6 +146,7 @@ class InboundUpsertResult:
     generation:          int
     is_command:          bool
     content_changed:     bool
+    locale:              str
     retry_outcome:       RetryOutcome | None
 
 
@@ -154,6 +158,7 @@ class PendingMessage:
     body:                str
     sent_at:             datetime
     timezone:            str
+    locale:              str
     generation:          int
 
 
@@ -193,12 +198,25 @@ def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSessi
     return async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
 
 
-async def _ensure_user(session: AsyncSession, *, user_id: int) -> None:
-    await session.execute(
-        pg_insert(UserRow)
-        .values(telegram_user_id=user_id)
-        .on_conflict_do_nothing()
+async def _ensure_user(
+    session: AsyncSession,
+    *,
+    user_id:         int,
+    language_code:   str | None,
+    update_language: bool,
+) -> None:
+    statement = pg_insert(UserRow).values(
+        telegram_user_id = user_id,
+        language_code    = language_code,
     )
+    if update_language:
+        statement = statement.on_conflict_do_update(
+            index_elements = [UserRow.telegram_user_id],
+            set_           = {"language_code": statement.excluded.language_code},
+        )
+    else:
+        statement = statement.on_conflict_do_nothing()
+    await session.execute(statement)
 
 
 def _clear_interpretation(row: MessageRow) -> None:
@@ -246,7 +264,12 @@ async def upsert_inbound(
     is_command        = name is not None
     initial_status    = MessageStatus.IGNORED.value if is_command else MessageStatus.PENDING.value
 
-    await _ensure_user(session, user_id=observation.user_id)
+    await _ensure_user(
+        session,
+        user_id         = observation.user_id,
+        language_code   = observation.language_code,
+        update_language = True,
+    )
     inserted = await session.scalar(
         pg_insert(MessageRow)
         .values(
@@ -296,6 +319,7 @@ async def upsert_inbound(
                 generation          = row.generation,
                 is_command          = command_name(row.body) is not None,
                 content_changed     = False,
+                locale              = normalize_language_code(observation.language_code),
                 retry_outcome       = None,
             )
 
@@ -326,13 +350,15 @@ async def upsert_inbound(
         generation          = row.generation,
         is_command          = is_command,
         content_changed     = content_changed,
+        locale              = normalize_language_code(observation.language_code),
         retry_outcome       = retry_outcome,
     )
 
 
 async def next_pending(session: AsyncSession) -> PendingMessage | None:
-    row = await session.scalar(
-        select(MessageRow)
+    result = await session.execute(
+        select(MessageRow, UserRow)
+        .join(UserRow, UserRow.telegram_user_id == MessageRow.user_id)
         .where(
             MessageRow.status == MessageStatus.PENDING.value,
             MessageRow.direction == Direction.INBOUND.value,
@@ -340,8 +366,10 @@ async def next_pending(session: AsyncSession) -> PendingMessage | None:
         .order_by(MessageRow.source_changed_at, MessageRow.telegram_message_id)
         .limit(1)
     )
-    if row is None:
+    pair = result.first()
+    if pair is None:
         return None
+    row, user = pair
     return PendingMessage(
         chat_id             = row.chat_id,
         user_id             = row.user_id,
@@ -349,6 +377,7 @@ async def next_pending(session: AsyncSession) -> PendingMessage | None:
         body                = row.body,
         sent_at             = ensure_aware_utc(row.sent_at),
         timezone            = row.timezone,
+        locale              = normalize_language_code(user.language_code),
         generation          = row.generation,
     )
 
@@ -417,7 +446,12 @@ async def apply_extraction_failure(
 
 async def record_outbound(session: AsyncSession, observation: OutboundObservation) -> None:
     sent_at = ensure_aware_utc(observation.sent_at)
-    await _ensure_user(session, user_id=observation.user_id)
+    await _ensure_user(
+        session,
+        user_id         = observation.user_id,
+        language_code   = None,
+        update_language = False,
+    )
     await session.execute(
         pg_insert(MessageRow)
         .values(

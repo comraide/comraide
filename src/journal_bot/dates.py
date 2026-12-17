@@ -3,9 +3,9 @@ from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 _ISO_DATE_RE  = re.compile(r"(?<!\d)(\d{4}-\d{2}-\d{2})(?!\d)")
-_YESTERDAY_RE = re.compile(r"\b(?:yesterday)\b", re.IGNORECASE)
-_TODAY_RE     = re.compile(r"\b(?:today)\b", re.IGNORECASE)
-_TOMORROW_RE  = re.compile(r"\b(?:tomorrow)\b", re.IGNORECASE)
+_YESTERDAY_RE = re.compile(r"\b(?:yesterday|вчера)\b", re.IGNORECASE)
+_TODAY_RE     = re.compile(r"\b(?:today|сегодня)\b", re.IGNORECASE)
+_TOMORROW_RE  = re.compile(r"\b(?:tomorrow|завтра)\b", re.IGNORECASE)
 
 
 def ensure_aware_utc(value: datetime) -> datetime:

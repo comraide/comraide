@@ -132,3 +132,28 @@ def test_deterministic_unit_normalization_examples() -> None:
         "kind": "running",
         "distance_m": 5000,
     }
+
+
+def test_russian_relative_dates() -> None:
+    reference = date(2026, 1, 1)
+    assert deterministic_event_date("Вчера я пробежал 5 км", reference) == date(2025, 12, 31)
+    assert deterministic_event_date("сегодня я гулял", reference) == reference
+    assert deterministic_event_date("завтра побегу", reference) == date(2026, 1, 2)
+    assert deterministic_event_date("вчерашний разговор", reference) is None
+
+
+def test_russian_deterministic_unit_normalization_examples() -> None:
+    text = "Вчера я пробежал 5 км за 27 минут"
+    assert deterministic_distance_m(text) == 5000
+    assert deterministic_duration_s(text) == 1620
+    assert deterministic_distance_m("Я прошёл 800 метров") == 800
+    assert deterministic_distance_m("Я проехал 2,5 километра") == 2500
+    assert deterministic_duration_s("Я бежал 1 час 30 минут") == 5400
+    assert deterministic_duration_s("встреча через 27 минут") is None
+    assert deterministic_calories_kcal("Обед, 540 ккал") == 540
+    assert deterministic_calories_kcal("Обед, 82,5 килокалории") == 82.5
+    assert normalize_event_data("activity", text, {"kind": "running"}) == {
+        "kind": "running",
+        "distance_m": 5000,
+        "duration_s": 1620,
+    }

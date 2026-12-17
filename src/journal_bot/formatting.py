@@ -1,6 +1,9 @@
 from collections.abc import Mapping
 from decimal import Decimal
 
+from journal_bot.i18n import catalog_plural, catalog_text
+from journal_bot.number_format import decimal_text
+
 
 def _number(value: object) -> Decimal | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
@@ -8,37 +11,34 @@ def _number(value: object) -> Decimal | None:
     return Decimal(str(value))
 
 
-def _trim_decimal(value: Decimal) -> str:
-    normalized = value.normalize()
-    if normalized == normalized.to_integral():
-        return str(normalized.quantize(Decimal("1")))
-    return format(normalized, "f").rstrip("0").rstrip(".")
+def _measurement(value: Decimal, *, unit_key: str, locale: str) -> str:
+    return f"{decimal_text(value, locale=locale)} {catalog_text(locale, unit_key)}"
 
 
-def _distance(value: object) -> str | None:
+def _distance(value: object, *, locale: str) -> str | None:
     meters = _number(value)
     if meters is None:
         return None
     if meters >= 1000:
-        km = meters / 1000
-        return f"{_trim_decimal(km)} km"
-    return f"{_trim_decimal(meters)} m"
+        return _measurement(meters / 1000, unit_key="unit.kilometer", locale=locale)
+    return _measurement(meters, unit_key="unit.meter", locale=locale)
 
 
-def _duration(value: object) -> str | None:
+def _duration(value: object, *, locale: str) -> str | None:
     seconds = _number(value)
     if seconds is None:
         return None
     if seconds % 3600 == 0:
-        return f"{_trim_decimal(seconds / 3600)} h"
+        return _measurement(seconds / 3600, unit_key="unit.hour", locale=locale)
     if seconds % 60 == 0:
-        return f"{_trim_decimal(seconds / 60)} min"
+        return _measurement(seconds / 60, unit_key="unit.minute", locale=locale)
     if seconds >= 60:
-        return f"{_trim_decimal((seconds / 60).quantize(Decimal('0.1')))} min"
-    return f"{_trim_decimal(seconds)} s"
+        minutes = (seconds / 60).quantize(Decimal("0.1"))
+        return _measurement(minutes, unit_key="unit.minute", locale=locale)
+    return _measurement(seconds, unit_key="unit.second", locale=locale)
 
 
-def summarize_event(event_type: str, data: Mapping[str, object]) -> str:
+def summarize_event(event_type: str, data: Mapping[str, object], *, locale: str) -> str:
     parts: list[str] = []
     if event_type == "workout":
         phase    = data.get("phase")
@@ -46,31 +46,31 @@ def summarize_event(event_type: str, data: Mapping[str, object]) -> str:
         if isinstance(exercise, str):
             parts.append(exercise)
         elif phase == "start":
-            parts.append("workout start")
+            parts.append(catalog_text(locale, "summary.workout.start"))
         elif phase == "end":
-            parts.append("workout end")
+            parts.append(catalog_text(locale, "summary.workout.end"))
         else:
-            parts.append("workout")
+            parts.append(catalog_text(locale, "summary.workout.generic"))
         sets = data.get("sets")
         if isinstance(sets, list):
-            parts.append(f"sets: {len(sets)}")
+            parts.append(catalog_plural(locale, "summary.sets", "summary.sets_plural", len(sets)))
     elif event_type == "activity":
-        kind_names = {
-            "running": "run",
-            "walking": "walk",
-            "cycling": "cycling",
-            "swimming": "swimming",
-            "other": "activity",
+        kind_keys = {
+            "running":  "summary.activity.running",
+            "walking":  "summary.activity.walking",
+            "cycling":  "summary.activity.cycling",
+            "swimming": "summary.activity.swimming",
         }
-        kind       = data.get("kind")
-        parts.append(kind_names.get(kind if isinstance(kind, str) else "", "activity"))
+        kind     = data.get("kind")
+        kind_key = kind_keys.get(kind if isinstance(kind, str) else "", "summary.activity.generic")
+        parts.append(catalog_text(locale, kind_key))
         phase = data.get("phase")
         if phase == "start":
-            parts.append("start")
+            parts.append(catalog_text(locale, "summary.phase.start"))
         elif phase == "end":
-            parts.append("end")
-        distance = _distance(data.get("distance_m"))
-        duration = _duration(data.get("duration_s"))
+            parts.append(catalog_text(locale, "summary.phase.end"))
+        distance = _distance(data.get("distance_m"), locale=locale)
+        duration = _duration(data.get("duration_s"), locale=locale)
         if distance is not None:
             parts.append(distance)
         if duration is not None:
@@ -86,31 +86,41 @@ def summarize_event(event_type: str, data: Mapping[str, object]) -> str:
                 parts.append(", ".join(names))
         calories = _number(data.get("calories_kcal"))
         if calories is not None:
-            parts.append(f"{_trim_decimal(calories)} kcal")
+            parts.append(_measurement(calories, unit_key="unit.kilocalorie", locale=locale))
         if not parts:
-            parts.append("food")
+            parts.append(catalog_text(locale, "summary.food.generic"))
     elif event_type == "journal":
         tags    = data.get("tags")
         details = data.get("details")
         if isinstance(tags, list) and tags:
-            parts.append("tags: " + ", ".join(str(tag) for tag in tags[:4]))
+            rendered_tags = ", ".join(str(tag) for tag in tags[:4])
+            parts.append(catalog_text(locale, "summary.tags", tags=rendered_tags))
         elif isinstance(details, list) and details:
-            parts.append(f"details: {len(details)}")
+            parts.append(
+                catalog_plural(locale, "summary.details", "summary.details_plural", len(details))
+            )
         else:
-            parts.append("note")
+            parts.append(catalog_text(locale, "summary.journal.note"))
     else:
         parts.append(event_type)
-    return " | ".join(parts)
+    return catalog_text(locale, "format.summary_separator").join(parts)
 
 
-def confirmation_text(event_type: str, data: Mapping[str, object], generation: int) -> str:
-    verb = "Updated" if generation > 1 else "Saved"
-    return f"{verb}: {summarize_event(event_type, data)}"
+def confirmation_text(
+    event_type: str,
+    data:       Mapping[str, object],
+    generation: int,
+    *,
+    locale:     str,
+) -> str:
+    key     = "confirmation.updated" if generation > 1 else "confirmation.saved"
+    summary = summarize_event(event_type, data, locale=locale)
+    return catalog_text(locale, key, summary=summary)
 
 
-def no_event_text() -> str:
-    return "Saved without an event. Commands: /help, /list, /stats."
+def no_event_text(locale: str) -> str:
+    return catalog_text(locale, "confirmation.no_event")
 
 
-def extraction_failure_text() -> str:
-    return "Text saved, but analysis failed. Edit the message or retry analysis"
+def extraction_failure_text(locale: str) -> str:
+    return catalog_text(locale, "confirmation.extraction_failed")

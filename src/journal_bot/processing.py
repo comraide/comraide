@@ -49,6 +49,7 @@ class PendingProcessor:
             text           = pending.body,
             reference_date = reference_date,
             timezone       = pending.timezone,
+            locale         = pending.locale,
         )
         result           = None
         failure: ExtractionError | None = None
@@ -81,7 +82,7 @@ class PendingProcessor:
             await self._replies.send_and_record(
                 chat_id = pending.chat_id,
                 user_id = pending.user_id,
-                text    = extraction_failure_text(),
+                text    = extraction_failure_text(pending.locale),
             )
             return
 
@@ -115,9 +116,14 @@ class PendingProcessor:
             await session.commit()
 
         if event_type is None:
-            text = no_event_text()
+            text = no_event_text(pending.locale)
         else:
-            text = confirmation_text(event_type, data, pending.generation)
+            text = confirmation_text(
+                event_type,
+                data,
+                pending.generation,
+                locale = pending.locale,
+            )
         await self._replies.send_and_record(
             chat_id = pending.chat_id,
             user_id = pending.user_id,

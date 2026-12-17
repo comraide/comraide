@@ -47,6 +47,7 @@ def observation_from_update(
         source_changed_at   = source_changed_at,
         update_id           = update.update_id,
         timezone            = timezone,
+        language_code       = message.from_user.language_code,
         reply_to_message_id = reply_to_message_id,
     )
 
@@ -97,6 +98,7 @@ class JournalApplication:
                     body            = result.body,
                     retry_outcome   = result.retry_outcome,
                     max_reply_chars = self._max_reply_chars,
+                    locale          = result.locale,
                 )
             await self._replies.send_and_record(
                 chat_id = result.chat_id,

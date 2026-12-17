@@ -89,11 +89,12 @@ def make_telegram_message(
     sent_at:             datetime,
     user_id:             int             = USER_ID,
     chat_id:             int             = CHAT_ID,
+    language_code:       str | None      = "en",
     chat_type:           str             = "private",
     edit_at:             datetime | None = None,
     reply_to_message_id: int | None      = None,
 ) -> Message:
-    user     = User(id=user_id, is_bot=False, first_name="Test")
+    user     = User(id=user_id, is_bot=False, first_name="Test", language_code=language_code)
     chat     = Chat(id=chat_id, type=chat_type)
     reply_to = None
     if reply_to_message_id is not None:
@@ -125,6 +126,7 @@ def make_update(
     edit_at:             datetime | None = None,
     user_id:             int             = USER_ID,
     chat_id:             int             = CHAT_ID,
+    language_code:       str | None      = "en",
     chat_type:           str             = "private",
     reply_to_message_id: int | None      = None,
 ) -> Update:
@@ -135,6 +137,7 @@ def make_update(
         user_id             = user_id,
         chat_id             = chat_id,
         chat_type           = chat_type,
+        language_code       = language_code,
         edit_at             = edit_at if edited else None,
         reply_to_message_id = reply_to_message_id,
     )

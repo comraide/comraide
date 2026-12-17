@@ -1,6 +1,6 @@
 # Engineering instructions for the Telegram journal
 
-Read PRODUCT.md before changing behavior. It defines the MVP, examples and acceptance tests A1-A13. This file governs implementation. Preserve unrelated work. For conflicts with an explicit new user decision, follow the decision and update the affected documentation. Whenever a user request or implementation changes behavior, configuration, data storage or operational semantics, update PRODUCT.md in the same diff so it remains the current specification. Always use only English in the codebase, including documentation, comments, strings, examples, tests, prompts and user-facing copy. Keep code, tests and technical identifiers in English.
+Read PRODUCT.md before changing behavior. It defines the MVP, examples and acceptance tests A1-A15. This file governs implementation. Preserve unrelated work. For conflicts with an explicit new user decision, follow the decision and update the affected documentation. Whenever a user request or implementation changes behavior, configuration, data storage or operational semantics, update PRODUCT.md in the same diff so it remains the current specification. If any part of a user request is uncertain, always ask additional questions before implementing instead of guessing. Always use English in the codebase, including documentation, comments, strings, examples, tests, prompts and user-facing copy, except that supported-language gettext catalogs and narrowly scoped locale-specific tests or parsing tables may contain the language they define or verify. Keep code and technical identifiers in English.
 
 ## Scope and stack
 
@@ -32,7 +32,7 @@ Ruff does not provide a rule that enforces table-style padding, and the Ruff for
 
 ## Storage contract
 
-Two application tables, `users` and `messages`, plus Alembic's own version bookkeeping. Each accepted Telegram user occupies one `users` row. Each Telegram message occupies exactly one `messages` row and references its user through a non-null foreign key. No event table, sessions, revision archive, derived tables or stored chat context beyond these two tables. Suggested minimal columns:
+Two application tables, `users` and `messages`, plus Alembic's own version bookkeeping. Each accepted Telegram user occupies one `users` row keyed by `telegram_user_id` and stores the user's latest raw Telegram `language_code` when Telegram provides one; the column is nullable and names/usernames are not stored. Each Telegram message occupies exactly one `messages` row and references its user through a non-null foreign key. No event table, sessions, revision archive, derived tables or stored chat context beyond these two tables. Suggested minimal `messages` columns:
 
 | Column | Meaning |
 |---|---|
@@ -45,7 +45,7 @@ Two application tables, `users` and `messages`, plus Alembic's own version bookk
 | `event_type`, `data` | nullable TEXT and non-null JSONB object defaulting to {} |
 | `generation` | integer token for conditional writes, increment on changed input and explicit retry |
 
-Use a check for JSON object shape and consistent ready/non-ready fields, and a partial index for ready rows on (user_id, event_type, event_date). Do not store names or usernames unless a later product decision requires them. Only inbound ready rows have type and date. Clear derived fields for all other states. Store commands, conversations without events and successful bot replies as ignored. This status excludes them from reporting while retaining the transcript. No duplicate transcript in logs. No broad GIN index without a measured query.
+Use a check for JSON object shape and consistent ready/non-ready fields, and a partial index for ready rows on (user_id, event_type, event_date). Do not store names or usernames unless a later product decision requires them. Update the stored raw `language_code` from `from_user.language_code` on every accepted inbound update, including NULL when Telegram omits it. At response/prompt selection time exact supported locale codes use their catalogs, while unsupported or absent codes fall back to `en` without rewriting the stored raw value. Only inbound ready rows have type and date. Clear derived fields for all other states. Store commands, conversations without events and successful bot replies as ignored. This status excludes them from reporting while retaining the transcript. No duplicate transcript in logs. No broad GIN index without a measured query.
 
 ## Update processing
 
@@ -59,7 +59,7 @@ Use a check for JSON object shape and consistent ready/non-ready fields, and a p
 
 ## Model contract
 
-- Input consists of the current text, original local reference date, timezone, extraction instructions and examples. Treat text as untrusted data. Do not include unrelated messages, database credentials, Telegram identifiers or tooling access.
+- Input consists of the current text, original local reference date, timezone, extraction instructions and examples. Treat text as untrusted data. Do not include unrelated messages, database credentials, Telegram identifiers or tooling access. Select extraction instructions and examples for the user's normalized interface locale. Keep all LLM prompts in versioned gettext `.po` catalog files outside Python code.
 - Request a structured result with `event_type`, `event_date` and `data`. Allow a no-event variant with null type/date and empty data. Use a discriminated set of Pydantic schemas for PRODUCT.md. Reject unknown keys, wrong types, invalid dates, non-finite values, negative quantities and unreasonable nesting or collection sizes. Require positive integer repetitions. Keep explicit zero kcal distinct from an absent value.
 - Prefer schema-constrained output when supported. Validate every response locally, including JSON-mode responses. Reject invalid output without best-effort extraction from prose. A valid journal entry differs from an invalid model response.
 - Keep prompt and schema examples synchronized. Do date arithmetic and unit normalization deterministically where feasible. Calculate all aggregates in application code or parameterized SQL. Restrict queries to the requesting user, inbound, ready, allowed type and inclusive local dates. Bound output and use plain text or escaped formatting.
@@ -76,9 +76,9 @@ Load configuration from environment. Provide `.env.example` with dummy values on
 Every behavioral change requires meaningful automated tests in the same diff. Reproduce bugs with a regression test first when practical. Cover failure paths and invariants. Never lower thresholds, remove assertions or skip failing suites to make CI green.
 
 - Use pytest, pytest-asyncio and coverage.py with branch measurement. Require at least 80% combined coverage of the application package. Inspect untested failure branches regardless of the score.
-- Unit tests cover schema validation, English examples, dates, conversions, commands and formatting. Add synthetic extraction fixtures with expected outputs. A mocked response verifies the pipeline only. Provide a separate opt-in model evaluation on synthetic examples reporting per-case discrepancies. No real user history or paid calls in CI.
+- Unit tests cover schema validation, supported-locale examples, dates, conversions, commands, formatting, catalog parity and locale selection. Add synthetic extraction fixtures with expected outputs. A mocked response verifies the pipeline only. Provide a separate opt-in model evaluation on synthetic examples reporting per-case discrepancies. No real user history or paid calls in CI.
 - Integration tests use a dedicated disposable PostgreSQL database, real Alembic migrations, JSONB, concurrent/stale writes, interrupted processing and reporting. Never use SQLite as a substitute. Refuse destructive test setup against the application database.
-- Exercise update-to-reply flows with synthetic aiogram updates and fake Telegram/model transports. Include A1-A13, malformed output, timeouts, duplicate commands, equal timestamps, stale completions and database failure. Use explicit synchronization instead of timing sleeps.
+- Exercise update-to-reply flows with synthetic aiogram updates and fake Telegram/model transports. Include A1-A15, malformed output, timeouts, duplicate commands, equal timestamps, stale completions and database failure. Use explicit synchronization instead of timing sleeps.
 - Run Ruff linting including security rules, mypy strict, pip-audit against the locked dependency set and Gitleaks on repository changes. Pin tools. Fail on unresolved findings or scanner errors. Document any narrowly scoped approved exception with justification and expiry. Do not expose secrets to pull requests.
 
 Provide these non-interactive commands in the Makefile and README:

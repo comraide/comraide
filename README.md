@@ -1,6 +1,6 @@
 # Personal Telegram journal
 
-A self-hosted bot for private-chat users. It stores each user's text messages in PostgreSQL, analyzes each message independently through a configured OpenAI-compatible endpoint and returns short confirmations, per-user record lists and simple totals.
+A self-hosted bot for private-chat users. It stores each user's text messages in PostgreSQL, analyzes each message independently through a configured OpenAI-compatible endpoint and returns localized confirmations, per-user record lists and simple totals. English is the default interface and Russian is available for users whose Telegram language code is exactly `ru`.
 
 The main architectural constraint is that one Telegram message occupies exactly one row in `messages`. The event type, local date and JSONB object live in the same row. Every transcript row references one row in `users`. There are no event tables, sessions, relationships between messages, Redis, web panel, plugins or autonomous agents.
 
@@ -45,14 +45,14 @@ You need Docker with Docker Compose v2, a Telegram bot token and an accessible O
 
    Compose starts PostgreSQL without publishing its port, waits for readiness, applies migrations once in the `migrate` service and starts the bot's long polling loop. Stop it with `Ctrl+C` or `docker compose down`; the `postgres_data` volume is retained.
 
-   Existing installations are migrated without dropping transcript rows: the `users` backfill uses the private chat ID as the Telegram user ID, which is how Telegram represents user-bot private chats. Create and verify a backup before upgrading, as with any schema migration.
+   Existing installations are migrated without dropping transcript rows: the `users` backfill uses the private chat ID as the Telegram user ID, which is how Telegram represents user-bot private chats. Because historical rows predate language capture, existing users initially receive NULL; they use the English fallback until the stored raw value is corrected from the next accepted inbound Telegram update. Create and verify a backup before upgrading, as with any schema migration.
 
 3. In Telegram send `/start`, then send the test message `Started a workout`. The bot should reply with a short confirmation.
 
 ## What the bot does
 
 - Accepts only text messages and edits (`message`, `edited_message`) from accepted users in private chats. When `ALLOWED_USER_IDS` is set, unlisted users are ignored before storage, inference or replies. Groups and non-text updates are always ignored.
-- Creates one `users` row for each accepted Telegram user and keeps `/list`, `/stats` and `/retry` isolated per user.
+- Creates one `users` row for each accepted Telegram user, stores the user's latest raw Telegram interface language code and keeps `/list`, `/stats` and `/retry` isolated per user.
 - Stores every accepted inbound text, including commands and questions, plus successfully sent text replies. Editing replaces the interpretation in the same row. Deleting a Telegram message does not delete the local copy.
 - Analyzes free-form messages independently, without neighboring context. Commands are handled only by code.
 - After a successful write it replies, for example: `Saved: run | 5 km | 27 min`. After an edit the reply may start with `Updated:`.
@@ -60,6 +60,12 @@ You need Docker with Docker Compose v2, a Telegram bot token and an accessible O
 - Questions, ordinary conversation, commands and bot replies have status `ignored` and are excluded from statistics.
 
 First-version types are `workout`, `activity`, `food` and `journal`. Finance is intentionally not implemented.
+
+## Interface languages
+
+The bot reads Telegram `from_user.language_code` on every accepted inbound message or edit and updates `users.language_code` to the latest raw value, including NULL when Telegram omits it. Exact `ru` selects Russian; exact `en` selects English; absent or unsupported codes fall back to English without rewriting the stored raw value. Command responses, confirmations, reports, analysis-failure messages and the LLM extraction prompt use that effective locale. Slash command names, event types, schema keys and JSON metric keys stay the same in every locale.
+
+Message catalogs and LLM prompts live outside Python code in `src/journal_bot/locales/<locale>/LC_MESSAGES/journal_bot.po`. The runtime discovers catalog directories that contain this file. Adding a future language therefore starts with a new gettext catalog; add deterministic date/unit parsing and tests when that language needs them.
 
 ## Bot commands
 
@@ -95,7 +101,7 @@ You need Python 3.13, uv and PostgreSQL 18. Local integration tests use the sepa
 `make eval` may make paid requests to the selected endpoint and does not run in CI. Normal tests use fake Telegram/model transports; development and CI do not need real keys.
 
 Lint exceptions are limited: `S101` is allowed only in `tests/**`, where `assert` is the standard pytest mechanism.
-Project-controlled documentation, examples, comments, prompts and user-facing copy are English-only.
+Project-controlled documentation, examples, comments, prompts and user-facing copy are English-only, except that supported-language gettext catalogs and narrowly scoped locale tests or parsing tables may contain the language they define or verify.
 
 ## Backup and restore
 
@@ -118,8 +124,8 @@ After verifying the restored copy, the operator decides whether to switch. These
 ## Privacy and data flows
 
 - Telegram receives messages and replies as part of normal Telegram Bot API operation.
-- The configured model endpoint receives the system instruction, synthetic examples, the current message text, original local reference date and IANA timezone. Telegram identifiers, neighboring messages, SQL and database credentials are not included in the request.
-- This installation's PostgreSQL database stores Telegram user IDs, the full source text of inbound messages and successful replies, status, type, event date and JSONB.
+- The configured model endpoint receives the locale-selected system instruction, synthetic examples, the current message text, original local reference date and IANA timezone. Telegram identifiers, neighboring messages, SQL and database credentials are not included in the request.
+- This installation's PostgreSQL database stores Telegram user IDs, raw interface language codes when Telegram provides them, the full source text of inbound messages and successful replies, status, type, event date and JSONB.
 - Logs must not contain message text, prompts, model responses, SQL values, secrets or token-bearing URLs. HTTP and SQL logging are set to non-verbose levels.
 - There is no telemetry, web panel or unrequested outbound integration. This README makes no encryption claims.
 

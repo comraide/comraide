@@ -86,12 +86,13 @@ def test_users_migration_backfills_existing_messages_without_losing_rows() -> No
                 user_row = connection.execute(
                     text(
                         """\
-                        SELECT telegram_user_id
+                        SELECT telegram_user_id, language_code
                         FROM users
                         """
                     )
                 ).one()
                 assert user_row.telegram_user_id == 42
+                assert user_row.language_code is None
 
                 message_rows = connection.execute(
                     text(

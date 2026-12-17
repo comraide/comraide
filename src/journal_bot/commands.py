@@ -1,9 +1,9 @@
 import re
 from datetime import date
-from textwrap import dedent
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from journal_bot.i18n import catalog_text
 from journal_bot.persistence import RetryOutcome, command_name
 from journal_bot.reporting import (
     ALLOWED_EVENT_TYPES,
@@ -12,18 +12,6 @@ from journal_bot.reporting import (
     list_events,
     stats_events,
 )
-
-HELP_TEXT = """\
-This is a personal journal. Write free-form text: "Started a workout", "Ran 5 km for 27 minutes", \
-"Lunch, 540 kcal".
-You can correct a record by editing the original Telegram message.
-Commands:
-/list <type> <from> <to> - latest records, for example /list activity 2026-10-01 2026-12-31
-/stats <type> <from> <to> - totals for a period
-/retry - as a reply to an unanalyzed message, retry analysis
-Types: workout, activity, food, journal. Source messages and bot replies are stored; text is sent \
-only to the configured OpenAI-compatible endpoint and to this installation's PostgreSQL database.\
-"""
 
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -37,26 +25,25 @@ def _parse_date(value: str) -> date | None:
         return None
 
 
-def _usage(command: str) -> str:
-    example_type = "activity"
-    return dedent(
-        f"""\
-        Invalid command. Example: /{command} {example_type} 2026-10-01 2026-12-31.
-        Types: {', '.join(ALLOWED_EVENT_TYPES)}. Both dates are inclusive.
-        """
-    ).strip().replace("\n", " ")
+def _usage(command: str, *, locale: str) -> str:
+    return catalog_text(
+        locale,
+        "bot.command_usage",
+        command = command,
+        types   = ", ".join(ALLOWED_EVENT_TYPES),
+    )
 
 
-def _parse_period(parts: list[str], command: str) -> tuple[str, date, date] | str:
+def _parse_period(parts: list[str], command: str, *, locale: str) -> tuple[str, date, date] | str:
     if len(parts) != 4:
-        return _usage(command)
+        return _usage(command, locale=locale)
     event_type = parts[1]
     if event_type not in ALLOWED_EVENT_TYPES:
-        return _usage(command)
+        return _usage(command, locale=locale)
     date_from = _parse_date(parts[2])
     date_to   = _parse_date(parts[3])
     if date_from is None or date_to is None or date_from > date_to:
-        return _usage(command)
+        return _usage(command, locale=locale)
     return event_type, date_from, date_to
 
 
@@ -67,13 +54,14 @@ async def command_response(
     body:            str,
     retry_outcome:   RetryOutcome | None,
     max_reply_chars: int,
+    locale:          str,
 ) -> str:
     parts = body.strip().split()
     name  = command_name(body)
     if name in {"start", "help"}:
-        return HELP_TEXT
+        return catalog_text(locale, "bot.help")
     if name in {"list", "stats"}:
-        parsed = _parse_period(parts, name)
+        parsed = _parse_period(parts, name, locale=locale)
         if isinstance(parsed, str):
             return parsed
         event_type, date_from, date_to = parsed
@@ -86,7 +74,7 @@ async def command_response(
                 date_to    = date_to,
                 limit      = 10,
             )
-            return format_list(events, total, max_chars=max_reply_chars)
+            return format_list(events, total, max_chars=max_reply_chars, locale=locale)
         summary = await stats_events(
             session,
             user_id    = user_id,
@@ -94,11 +82,11 @@ async def command_response(
             date_from  = date_from,
             date_to    = date_to,
         )
-        return format_stats(event_type, summary)
+        return format_stats(event_type, summary, locale=locale)
     if name == "retry":
         if len(parts) != 1:
-            return "Send /retry without arguments as a reply to your unanalyzed message."
+            return catalog_text(locale, "bot.retry_usage_with_arguments")
         if retry_outcome == RetryOutcome.REQUEUED:
-            return "Retrying analysis."
-        return "Send /retry as a reply to your unanalyzed message."
-    return "Unknown command. Available commands: /help, /list, /stats and /retry."
+            return catalog_text(locale, "bot.retrying")
+        return catalog_text(locale, "bot.retry_invalid_target")
+    return catalog_text(locale, "bot.unknown_command")
