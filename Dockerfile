@@ -1,4 +1,4 @@
-FROM python:3.13.13-slim
+FROM python:3.15.3-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -7,7 +7,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PATH="/app/.venv/bin:${PATH}"
 
 WORKDIR /app
-RUN pip install --no-cache-dir uv==0.11.7 \
+RUN pip install --no-cache-dir uv==0.13.13 \
     && useradd --create-home --uid 10001 appuser
 
 COPY pyproject.toml uv.lock README.md alembic.ini ./

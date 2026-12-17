@@ -41,7 +41,7 @@ class WorkoutSet(StrictSchema):
     reps:      PositiveCount
 
     @model_validator(mode="after")
-    def validate_set(self) -> "WorkoutSet":
+    def validate_set(self) -> WorkoutSet:
         if self.weight_kg is None and self.reps is None:
             raise ValueError("a set needs a measurement")
         return self
@@ -56,7 +56,7 @@ class WorkoutData(StrictSchema):
     sets:     WorkoutSets | None  = None
 
     @model_validator(mode="after")
-    def validate_content(self) -> "WorkoutData":
+    def validate_content(self) -> WorkoutData:
         if self.phase is None and self.exercise is None and self.sets is None:
             raise ValueError("workout data must not be empty")
         return self
@@ -69,7 +69,7 @@ class ActivityData(StrictSchema):
     duration_s: NonNegativeNumber | None                                             = None
 
     @model_validator(mode="after")
-    def validate_content(self) -> "ActivityData":
+    def validate_content(self) -> ActivityData:
         if (
             self.kind is None
             and self.phase is None
@@ -94,7 +94,7 @@ class FoodData(StrictSchema):
     calories_kcal: NonNegativeNumber | None = None
 
     @model_validator(mode="after")
-    def validate_content(self) -> "FoodData":
+    def validate_content(self) -> FoodData:
         if self.items is None and self.calories_kcal is None:
             raise ValueError("food data must not be empty")
         return self

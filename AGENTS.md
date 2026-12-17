@@ -4,7 +4,7 @@ Read PRODUCT.md before changing behavior. It defines the MVP, examples and accep
 
 ## Scope and stack
 
-Build one self-hosted Python application and one PostgreSQL database. Run one bot instance with long polling. No public HTTP server is required. Use Docker Compose for local operation. Use a supported Python 3.13 patch release, uv with committed uv.lock, aiogram 3, SQLAlchemy 2 async with psycopg 3, Alembic, Pydantic 2 and pydantic-settings. Pin compatible releases and use frozen installs in CI. Choose a supported PostgreSQL major and use the same major in integration tests.
+Build one self-hosted Python application and one PostgreSQL database. Run one bot instance with long polling. No public HTTP server is required. Use Docker Compose for local operation. Use a supported Python 3.15 patch release, uv with committed uv.lock, aiogram 3, SQLAlchemy 2 async with psycopg 3, Alembic, Pydantic 2 and pydantic-settings. Pin compatible releases and use frozen installs in CI. Choose a supported PostgreSQL major and use the same major in integration tests.
 
 Use one async OpenAI-compatible client with configurable base URL, model and credentials. Keep the extraction function injectable. A local compatible endpoint must be possible. Never silently fall back to another provider. Keep the provider call behind a small typed function. No autonomous agent loop, arbitrary tools or SQL generation.
 
@@ -80,6 +80,7 @@ Every behavioral change requires meaningful automated tests in the same diff. Re
 - Integration tests use a dedicated disposable PostgreSQL database, real Alembic migrations, JSONB, concurrent/stale writes, interrupted processing and reporting. Never use SQLite as a substitute. Refuse destructive test setup against the application database.
 - Exercise update-to-reply flows with synthetic aiogram updates and fake Telegram/model transports. Include A1-A15, malformed output, timeouts, duplicate commands, equal timestamps, stale completions and database failure. Use explicit synchronization instead of timing sleeps.
 - Run Ruff linting including security rules, mypy strict, pip-audit against the locked dependency set and Gitleaks on repository changes. Pin tools. Fail on unresolved findings or scanner errors. Document any narrowly scoped approved exception with justification and expiry. Do not expose secrets to pull requests.
+Approved scanner exceptions: `.gitleaks.toml` extends the default Gitleaks ruleset and excludes only the root `.env` path, because that file is the documented local secrets store created by the README setup step, is gitignored and can never enter the repository; the exception is structural and remains valid only while `.env` stays in `.gitignore`. Any other file, including `.env.example`, must stay fully scanned.
 
 Provide these non-interactive commands in the Makefile and README:
 

@@ -6,7 +6,7 @@ export JOURNAL_TEST_DATABASE_URL
 .PHONY: setup migrate test check security eval compose-config
 
 setup:
-	uv python install 3.13
+	uv python install 3.15
 	uv sync --frozen
 
 migrate:

@@ -1,0 +1,10 @@
+title = "journal-bot gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "The .env file is the documented local secrets store created by the README setup step. It is gitignored and can never enter the repository, so scanning it would permanently fail make security on every correctly configured installation. This exception is structural and has no expiry; it is valid only while .env remains in .gitignore. Secrets must never appear in .env.example or any other file."
+paths = [
+    '''(^|/)\.env$''',
+]

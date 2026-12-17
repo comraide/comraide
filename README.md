@@ -86,7 +86,7 @@ Message catalogs and LLM prompts live outside Python code in `src/journal_bot/lo
 
 ## Development and quality checks
 
-You need Python 3.13, uv and PostgreSQL 18. Local integration tests use the separate `journal_bot_test` database on `localhost` by default; override it with `JOURNAL_TEST_DATABASE_URL`. The database name must contain `test`, otherwise the test setup refuses to run.
+You need Python 3.15, uv and PostgreSQL 18. Local integration tests use the separate `journal_bot_test` database on `localhost` by default; override it with `JOURNAL_TEST_DATABASE_URL`. The database name must contain `test`, otherwise the test setup refuses to run.
 
 | Command | Purpose |
 |---|---|
