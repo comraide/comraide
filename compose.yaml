@@ -1,13 +1,36 @@
 services:
+  traefik:
+    image: traefik:v3.8.2
+    restart: unless-stopped
+    profiles: ["tls"]
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --entrypoints.web.address=:80
+      - --entrypoints.websecure.address=:443
+      - --entrypoints.web.http.redirections.entrypoint.to=websecure
+      - --entrypoints.web.http.redirections.entrypoint.scheme=https
+      - --certificatesresolvers.letsencrypt.acme.email=${TRAEFIK_ACME_EMAIL:-}
+      - --certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json
+      - --certificatesresolvers.letsencrypt.acme.httpchallenge=true
+      - --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - traefik_letsencrypt:/letsencrypt
+
   db:
     image: postgres:18
     restart: unless-stopped
+    profiles: ["compose-db"]
     environment:
       POSTGRES_DB: journal
       POSTGRES_USER: journal
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres_data:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U journal -d journal"]
       interval: 2s
@@ -16,32 +39,36 @@ services:
       start_period: 5s
 
   migrate:
+    image: ${APP_IMAGE:-ghcr.io/comraide/comraide:latest}
     build: .
     env_file: .env
     environment:
-      DATABASE_URL: postgresql+psycopg://journal:${POSTGRES_PASSWORD}@db:5432/journal
+      DATABASE_URL: ${COMPOSE_DATABASE_URL:-postgresql+psycopg://journal:${POSTGRES_PASSWORD}@db:5432/journal}
     depends_on:
       db:
         condition: service_healthy
+        required: false
     command: ["alembic", "upgrade", "head"]
 
   bot:
+    image: ${APP_IMAGE:-ghcr.io/comraide/comraide:latest}
     build: .
     restart: unless-stopped
     env_file: .env
     environment:
-      DATABASE_URL: postgresql+psycopg://journal:${POSTGRES_PASSWORD}@db:5432/journal
+      DATABASE_URL: ${COMPOSE_DATABASE_URL:-postgresql+psycopg://journal:${POSTGRES_PASSWORD}@db:5432/journal}
     depends_on:
       migrate:
         condition: service_completed_successfully
     command: ["python", "-m", "journal_bot"]
 
   web:
+    image: ${APP_IMAGE:-ghcr.io/comraide/comraide:latest}
     build: .
     restart: unless-stopped
     env_file: .env
     environment:
-      DATABASE_URL: postgresql+psycopg://journal:${POSTGRES_PASSWORD}@db:5432/journal
+      DATABASE_URL: ${COMPOSE_DATABASE_URL:-postgresql+psycopg://journal:${POSTGRES_PASSWORD}@db:5432/journal}
       WEB_HOST: 0.0.0.0
       WEB_PORT: "8000"
     depends_on:
@@ -49,7 +76,14 @@ services:
         condition: service_completed_successfully
     ports:
       - "127.0.0.1:8080:8000"
+    labels:
+      - traefik.enable=true
+      - 'traefik.http.routers.journal-web.rule=Host(`${WEB_DOMAIN:-localhost}`)'
+      - traefik.http.routers.journal-web.entrypoints=websecure
+      - traefik.http.routers.journal-web.tls.certresolver=letsencrypt
+      - traefik.http.services.journal-web.loadbalancer.server.port=8000
     command: ["python", "-m", "journal_bot.interfaces.web"]
 
 volumes:
   postgres_data:
+  traefik_letsencrypt:

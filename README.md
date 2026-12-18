@@ -6,7 +6,7 @@ The main architectural constraint is that one Telegram message occupies exactly 
 
 ## Operator quick start
 
-You need Docker with Docker Compose v2, a Telegram bot token and an accessible OpenAI-compatible endpoint. Numeric Telegram user IDs are needed only if you want to restrict access.
+You need Docker with Docker Compose v2.20.2 or newer, a Telegram bot token and an accessible OpenAI-compatible endpoint. Numeric Telegram user IDs are needed only if you want to restrict access.
 
 1. Copy the environment example and fill in every value:
 
@@ -34,6 +34,8 @@ You need Docker with Docker Compose v2, a Telegram bot token and an accessible O
 
    Configuration migration note: the former `OWNER_USER_ID` variable is no longer read. Before upgrading an existing installation, copy the desired IDs to `ALLOWED_USER_IDS`; otherwise the new unrestricted-empty behavior applies.
 
+   Compose database migration note: the `db` service now belongs to the `compose-db` profile. New installations copying `.env.example` enable it automatically; an existing `.env` needs `COMPOSE_PROFILES=compose-db` for plain manual Compose commands. The production installer passes the correct profile itself. The PostgreSQL 18 image stores data below `/var/lib/postgresql`; operators carrying forward a volume initialized with the pre-18 `/var/lib/postgresql/data` layout must first restructure it into the versioned layout or use a verified logical backup and restore.
+
    For a local endpoint without JSON Schema support, set `OPENAI_STRUCTURED_OUTPUT=false`; the request then uses a plain JSON object while strict local Pydantic validation still applies. Request time, output size and retry count are bounded by `OPENAI_TIMEOUT_SECONDS`, `OPENAI_MAX_OUTPUT_TOKENS` and `EXTRACTION_MAX_RETRIES`.
 
 2. Validate the configuration and start the services:
@@ -56,6 +58,46 @@ You need Docker with Docker Compose v2, a Telegram bot token and an accessible O
    Migration note: migration `0004_events` is an explicitly approved development-stage clean-slate migration - it **deletes all existing rows** in `messages` before moving interpretation into the new `events` table. Do not upgrade an installation whose data you care about without a verified backup and the understanding that pre-events history is intentionally discarded. Later migrations are ordinary non-destructive schema changes.
 
 4. In Telegram send `/start`, then send the test message `Started a workout`. The bot should reply with a short confirmation.
+
+
+## Production installation and upgrades with HTTPS
+
+The supported production path is the standalone `scripts/deploy.sh` installer. It uses the prebuilt image `ghcr.io/comraide/comraide:latest` rather than building on the server. The CI workflow publishes that tag and an immutable commit-SHA tag for `linux/amd64` and `linux/arm64` after all quality jobs pass on `main` or `master`. The first published GitHub Container Registry package is private by default; open the package settings once and make it public before using the installer anonymously. To pin a verified commit instead of `latest`, run the installer with `APP_IMAGE=ghcr.io/comraide/comraide:<commit-sha>` on every run; the variable controls both the pulled image and the image Compose starts.
+
+Prerequisites:
+
+- a Linux server with Docker and Docker Compose v2.20.2 or newer;
+- a public DNS name pointing to the server for the admin interface;
+- inbound TCP ports 80 and 443 open for Let's Encrypt HTTP-01 validation and HTTPS;
+- either PostgreSQL 18 managed by Compose (the default) or an external PostgreSQL 18 database reachable from containers. A `localhost` connection string refers to the container itself, not to the Docker host.
+
+Run the installer from the directory that should contain the deployment:
+
+```sh
+mkdir -p comraide
+cd comraide
+curl -fsSL https://raw.githubusercontent.com/comraide/comraide/master/scripts/deploy.sh -o deploy.sh
+chmod +x deploy.sh
+./deploy.sh
+```
+
+The installer:
+
+1. Downloads `compose.yaml` when it is absent; an existing `compose.yaml` is preserved and used as-is.
+2. Asks whether PostgreSQL should be managed by Compose. Compose-managed deployment is the default and uses the persistent `postgres_data` volume. For an external database it asks for a `postgresql+psycopg://` connection string and does not start the `db` service.
+3. Uses an existing `.env` after confirmation, or overwrites it only after an explicit choice. Overwriting first creates a timestamped `.env.backup.*` copy with owner-only permissions.
+4. Asks for the bot token, optional allowlist, timezone, model endpoint credentials and model, structured-output support, public admin DNS name and Let's Encrypt contact email. It generates the PostgreSQL password when requested and always generates a strong `WEB_SESSION_SECRET`. The generated `.env` is mode `0600`, enables `WEB_COOKIE_SECURE=true` and activates the `tls` Compose profile.
+5. Checks whether the `bot` or `web` container is already running, pulls the application image, applies Alembic migrations and then starts or force-recreates `bot` and `web` with the pulled image. Traefik is started separately and keeps its certificates in the persistent `traefik_letsencrypt` volume.
+
+Traefik exposes only the admin web interface. It redirects HTTP to HTTPS, obtains and renews the certificate automatically and forwards requests to the FastAPI process. Telegram uses outbound long polling, so the bot itself needs no inbound port or Telegram webhook. After the first successful start, create the initial admin account:
+
+```sh
+docker compose exec web python -m journal_bot.interfaces.cli.create_admin you@example.com
+```
+
+Then open `https://your-admin-dns-name`. For later upgrades, rerun the same `deploy.sh` in the same directory, choose to use the existing `.env` and answer the database question again. The script detects the running application, runs migrations and recreates the application containers with the newly pulled image. It does not use registry credentials; the image package must be public, or the operator must authenticate Docker separately before running it.
+
+Operators who configure Compose manually instead of using the installer can enable HTTPS by setting `WEB_DOMAIN`, `TRAEFIK_ACME_EMAIL` and `WEB_COOKIE_SECURE=true`, adding `tls` to `COMPOSE_PROFILES` and keeping `compose-db` in that list only when the included database is wanted. For an external database, remove `compose-db` and set `COMPOSE_DATABASE_URL` to the external `postgresql+psycopg://` URL used inside containers. The default `.env.example` keeps the localhost-only setup without TLS.
 
 ## What the bot does
 
@@ -207,6 +249,7 @@ Newlines in logged content are collapsed to single spaces. Colors are enabled au
 
 - Telegram receives messages and replies as part of normal Telegram Bot API operation.
 - The configured model endpoint receives the locale-selected system instruction, synthetic examples, the current message text, the original local reference datetime, the IANA timezone and the user's recent tag names. Telegram identifiers, neighboring messages, SQL and database credentials are not included in the request.
+- When the optional `tls` profile is enabled, Let's Encrypt receives the configured admin DNS name and contact email as part of ACME certificate issuance and renewal. Telegram bot traffic remains outbound long polling.
 - This installation's PostgreSQL database stores Telegram user IDs, raw interface language codes when Telegram provides them, the full source text of inbound messages and successful replies, status, and per-event tags, event dates and JSONB measurements.
 - At the default `INFO` log level, logs never contain message text, prompts, model responses, SQL statements, secrets or token-bearing URLs. One deliberate exception: operational faults such as database failures are logged with a full traceback so they can be diagnosed, and database error messages may embed failed-statement context - treat ERROR-level output as sensitive and never share raw logs. Transient network and send failures log only a concise one-line warning. Third-party HTTP and SQL loggers are pinned to non-verbose levels.
 - `LOG_LEVEL=DEBUG` is a development mode: it emits color-coded entries for received messages, LLM requests, sent answers and all SQL statements including parameter values. Content is single-lined and truncated to 100 characters, but it is still journal content - never enable DEBUG on a production installation or share DEBUG logs.

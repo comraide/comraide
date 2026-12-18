@@ -8,6 +8,8 @@ RUN npm run build
 
 FROM python:3.15.3-slim
 
+LABEL org.opencontainers.image.source="https://github.com/comraide/comraide"
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     UV_LINK_MODE=copy \

@@ -1,0 +1,431 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+APP_IMAGE=${APP_IMAGE:-ghcr.io/comraide/comraide:latest}
+export APP_IMAGE
+COMPOSE_URL=${COMPOSE_URL:-https://raw.githubusercontent.com/comraide/comraide/master/compose.yaml}
+compose_profile_args=(--profile tls)
+
+fail() {
+    printf 'Error: %s\n' "$*" >&2
+    exit 1
+}
+
+info() {
+    printf '%s\n' "$*"
+}
+
+compose() {
+    docker compose "${compose_profile_args[@]}" "$@"
+}
+
+random_token() {
+    local length=$1
+    local output=
+    local piece
+
+    while ((${#output} < length)); do
+        piece=$(cat /proc/sys/kernel/random/uuid)
+        output+=${piece//-/}
+    done
+    printf '%s' "${output:0:length}"
+}
+
+dotenv_quote() {
+    local value=$1
+    value=${value//\\/\\\\}
+    value=${value//\"/\\\"}
+    printf '"%s"' "$value"
+}
+
+prompt_value() {
+    local prompt_text=$1
+    local default=${2-}
+    local reply
+
+    if [[ -n $default ]]; then
+        printf '%s [%s]: ' "$prompt_text" "$default" >&2
+    else
+        printf '%s: ' "$prompt_text" >&2
+    fi
+    IFS= read -r reply || fail "input ended while reading $prompt_text"
+    printf '%s' "${reply:-$default}"
+}
+
+prompt_secret() {
+    local prompt_text=$1
+    local reply
+
+    printf '%s: ' "$prompt_text" >&2
+    IFS= read -r -s reply || fail "input ended while reading $prompt_text"
+    printf '\n' >&2
+    printf '%s' "$reply"
+}
+
+prompt_yes_no() {
+    local prompt_text=$1
+    local default=$2
+    local suffix reply normalized
+
+    if [[ $default == yes ]]; then
+        suffix='[Y/n]'
+    else
+        suffix='[y/N]'
+    fi
+
+    while true; do
+        printf '%s %s: ' "$prompt_text" "$suffix" >&2
+        IFS= read -r reply || fail "input ended while reading $prompt_text"
+        normalized=${reply,,}
+        if [[ -z $normalized ]]; then
+            if [[ $default == yes ]]; then
+                return 0
+            fi
+            return 1
+        fi
+        case $normalized in
+            y|yes) return 0 ;;
+            n|no) return 1 ;;
+        esac
+        printf 'Answer y or n.\n' >&2
+    done
+}
+
+require_nonempty() {
+    local value=$1
+    local name=$2
+    [[ -n $value ]] || fail "$name must not be empty"
+}
+
+validate_database_url() {
+    local value=$1
+    [[ $value == postgresql+psycopg://* ]] || fail 'PostgreSQL connection string must start with postgresql+psycopg://'
+}
+
+validate_domain() {
+    local value=$1
+    local label='[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
+    ((${#value} <= 253)) || fail 'WEB_DOMAIN is too long'
+    [[ $value == *.* ]] || fail 'WEB_DOMAIN must be a public DNS name, not a plain local hostname'
+    [[ $value =~ ^${label}(\.${label})*$ ]] || fail 'WEB_DOMAIN must be a DNS hostname without scheme or path'
+}
+
+validate_email() {
+    local value=$1
+    [[ $value =~ ^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$ ]] || fail 'TRAEFIK_ACME_EMAIL must be an email address'
+}
+
+validate_allowed_user_ids() {
+    local value=$1
+    [[ $value =~ ^([0-9]+(,[0-9]+)*)?$ ]] || fail 'ALLOWED_USER_IDS must be empty or comma-separated numeric IDs'
+}
+
+validate_not_placeholder() {
+    local value=$1
+    local name=$2
+    case $value in
+        replace-with-*|change-me) fail "$name still contains the example placeholder" ;;
+    esac
+}
+
+env_value() {
+    local key=$1
+    local line value
+
+    line=$(grep -E "^${key}=" .env | tail -n 1 || true)
+    [[ -n $line ]] || return 1
+    value=${line#*=}
+    value=${value%$'\r'}
+    if [[ $value == \"*\" && $value == *\" && ${#value} -ge 2 ]]; then
+        value=${value:1:${#value}-2}
+        value=${value//\\\"/\"}
+        value=${value//\\\\/\\}
+    elif [[ $value == \'*\' && $value == *\' && ${#value} -ge 2 ]]; then
+        value=${value:1:${#value}-2}
+    fi
+    printf '%s' "$value"
+}
+
+require_env_value() {
+    local key=$1
+    local value
+
+    value=$(env_value "$key") || fail ".env does not contain $key; choose overwrite or fix it manually"
+    require_nonempty "$value" "$key"
+    printf '%s' "$value"
+}
+
+download_compose() {
+    local temporary
+
+    if [[ -f compose.yaml ]]; then
+        info 'Using existing compose.yaml.'
+        return
+    fi
+
+    info 'Downloading compose.yaml.'
+    temporary=$(mktemp compose.yaml.download.XXXXXX)
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL "$COMPOSE_URL" -o "$temporary" || fail 'could not download compose.yaml'
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q "$COMPOSE_URL" -O "$temporary" || fail 'could not download compose.yaml'
+    else
+        fail 'curl or wget is required to download compose.yaml'
+    fi
+    mv "$temporary" compose.yaml
+}
+
+write_env_file() {
+    local telegram_bot_token=$1
+    local allowed_user_ids=$2
+    local database_url=$3
+    local postgres_password=$4
+    local timezone=$5
+    local openai_base_url=$6
+    local openai_api_key=$7
+    local openai_model=$8
+    local openai_structured_output=$9
+    local web_session_secret=${10}
+    local web_domain=${11}
+    local traefik_acme_email=${12}
+    local compose_profiles=${13}
+    local compose_database_url=${14}
+    local temporary
+
+    temporary=$(mktemp .env.write.XXXXXX)
+    (
+        umask 077
+        {
+            printf 'TELEGRAM_BOT_TOKEN=%s\n' "$(dotenv_quote "$telegram_bot_token")"
+            printf 'ALLOWED_USER_IDS=%s\n' "$(dotenv_quote "$allowed_user_ids")"
+            printf 'DATABASE_URL=%s\n' "$(dotenv_quote "$database_url")"
+            printf 'POSTGRES_PASSWORD=%s\n' "$(dotenv_quote "$postgres_password")"
+            printf 'TIMEZONE=%s\n' "$(dotenv_quote "$timezone")"
+            printf 'OPENAI_BASE_URL=%s\n' "$(dotenv_quote "$openai_base_url")"
+            printf 'OPENAI_API_KEY=%s\n' "$(dotenv_quote "$openai_api_key")"
+            printf 'OPENAI_MODEL=%s\n' "$(dotenv_quote "$openai_model")"
+            printf 'OPENAI_STRUCTURED_OUTPUT=%s\n' "$openai_structured_output"
+            printf 'OPENAI_TIMEOUT_SECONDS=20\n'
+            printf 'OPENAI_MAX_OUTPUT_TOKENS=800\n'
+            printf 'EXTRACTION_MAX_RETRIES=2\n'
+            printf 'EXTRACTION_BACKOFF_SECONDS=0.5\n'
+            printf 'POLLING_TIMEOUT_SECONDS=30\n'
+            printf 'POLLING_ERROR_BACKOFF_SECONDS=2\n'
+            printf 'MAX_REPLY_CHARS=3500\n'
+            printf 'LOG_LEVEL=INFO\n'
+            printf 'WEB_SESSION_SECRET=%s\n' "$(dotenv_quote "$web_session_secret")"
+            printf 'WEB_COOKIE_SECURE=true\n'
+            printf 'WEB_DOMAIN=%s\n' "$(dotenv_quote "$web_domain")"
+            printf 'TRAEFIK_ACME_EMAIL=%s\n' "$(dotenv_quote "$traefik_acme_email")"
+            printf 'COMPOSE_PROFILES=%s\n' "$compose_profiles"
+            printf 'COMPOSE_DATABASE_URL=%s\n' "$(dotenv_quote "$compose_database_url")"
+            printf 'APP_IMAGE=%s\n' "$(dotenv_quote "$APP_IMAGE")"
+        } > "$temporary"
+    )
+    mv "$temporary" .env
+    chmod 600 .env
+}
+
+collect_new_env() {
+    local database_mode=$1
+    local external_database_url=${2-}
+    local telegram_bot_token allowed_user_ids postgres_password database_url timezone
+    local openai_base_url openai_api_key openai_model structured_output
+    local web_session_secret web_domain traefik_acme_email compose_profiles compose_database_url
+
+    telegram_bot_token=$(prompt_secret 'Telegram bot token')
+    require_nonempty "$telegram_bot_token" 'Telegram bot token'
+    validate_not_placeholder "$telegram_bot_token" 'TELEGRAM_BOT_TOKEN'
+
+    allowed_user_ids=$(prompt_value 'Allowed numeric Telegram user IDs, comma-separated; empty allows everyone' '')
+    validate_allowed_user_ids "$allowed_user_ids"
+
+    if [[ $database_mode == compose ]]; then
+        compose_profiles=compose-db,tls
+        compose_database_url=
+        postgres_password=$(prompt_secret 'PostgreSQL password using letters and digits; leave empty to generate one')
+        if [[ -z $postgres_password ]]; then
+            postgres_password=$(random_token 40)
+            info 'Generated a random PostgreSQL password.'
+        fi
+        [[ $postgres_password =~ ^[A-Za-z0-9]{12,}$ ]] || fail 'POSTGRES_PASSWORD must contain at least 12 letters or digits'
+        database_url="postgresql+psycopg://journal:${postgres_password}@db:5432/journal"
+    else
+        compose_profiles=tls
+        compose_database_url=$external_database_url
+        postgres_password=$(random_token 40)
+        database_url=$external_database_url
+    fi
+
+    timezone=$(prompt_value 'IANA timezone' 'UTC')
+    require_nonempty "$timezone" 'TIMEZONE'
+
+    openai_base_url=$(prompt_value 'OpenAI-compatible base URL' 'https://api.openai.com/v1')
+    [[ $openai_base_url == http://* || $openai_base_url == https://* ]] || fail 'OPENAI_BASE_URL must start with http:// or https://'
+
+    openai_api_key=$(prompt_secret 'OpenAI-compatible API key')
+    require_nonempty "$openai_api_key" 'OpenAI API key'
+
+    openai_model=$(prompt_value 'Model name' '')
+    require_nonempty "$openai_model" 'OPENAI_MODEL'
+
+    if prompt_yes_no 'Does the endpoint support structured output schema constraints' yes; then
+        structured_output=true
+    else
+        structured_output=false
+    fi
+
+    web_domain=$(prompt_value 'Public admin interface DNS name' '')
+    validate_domain "$web_domain"
+
+    traefik_acme_email=$(prompt_value "Let's Encrypt contact email" '')
+    validate_email "$traefik_acme_email"
+
+    web_session_secret=$(random_token 64)
+    write_env_file \
+        "$telegram_bot_token" \
+        "$allowed_user_ids" \
+        "$database_url" \
+        "$postgres_password" \
+        "$timezone" \
+        "$openai_base_url" \
+        "$openai_api_key" \
+        "$openai_model" \
+        "$structured_output" \
+        "$web_session_secret" \
+        "$web_domain" \
+        "$traefik_acme_email" \
+        "$compose_profiles" \
+        "$compose_database_url"
+}
+
+validate_existing_env() {
+    local database_mode=$1
+    local key value
+
+    for key in \
+        TELEGRAM_BOT_TOKEN \
+        DATABASE_URL \
+        TIMEZONE \
+        OPENAI_BASE_URL \
+        OPENAI_API_KEY \
+        OPENAI_MODEL \
+        WEB_SESSION_SECRET \
+        WEB_DOMAIN \
+        TRAEFIK_ACME_EMAIL; do
+        value=$(require_env_value "$key")
+        validate_not_placeholder "$value" "$key"
+    done
+
+    validate_database_url "$(require_env_value DATABASE_URL)"
+    validate_domain "$(require_env_value WEB_DOMAIN)"
+    validate_email "$(require_env_value TRAEFIK_ACME_EMAIL)"
+
+    value=$(env_value WEB_COOKIE_SECURE || true)
+    [[ ${value,,} == true ]] || fail 'WEB_COOKIE_SECURE=true is required for the Traefik HTTPS deployment'
+
+    if [[ $database_mode == compose ]]; then
+        value=$(require_env_value POSTGRES_PASSWORD)
+        validate_not_placeholder "$value" 'POSTGRES_PASSWORD'
+        [[ $value =~ ^[A-Za-z0-9]{12,}$ ]] || fail 'POSTGRES_PASSWORD must contain at least 12 letters or digits'
+    fi
+}
+
+app_is_running() {
+    local services
+
+    services=$(compose ps --status running --services 2>/dev/null || true)
+    grep -Eq '^(bot|web)$' <<< "$services"
+}
+
+main() {
+    local database_mode=compose
+    local external_database_url=
+    unset COMPOSE_DATABASE_URL
+    local overwrite_choice env_backup was_running=false compose_version
+
+    command -v docker >/dev/null 2>&1 || fail 'docker is required'
+    docker compose version >/dev/null 2>&1 || fail 'Docker Compose v2 is required'
+    compose_version=$(docker compose version --short 2>/dev/null || true)
+    compose_version=${compose_version#v}
+    require_nonempty "$compose_version" 'detected Docker Compose version'
+    if [[ $(printf '%s\n2.20.2\n' "$compose_version" | sort -V | head -n1) != 2.20.2 ]]; then
+        fail "Docker Compose v2.20.2 or newer is required, found v$compose_version"
+    fi
+    download_compose
+
+    if prompt_yes_no 'Start PostgreSQL with Docker Compose' yes; then
+        database_mode=compose
+        compose_profile_args+=(--profile compose-db)
+    else
+        database_mode=external
+        external_database_url=$(prompt_secret 'External PostgreSQL connection string')
+        validate_database_url "$external_database_url"
+        export COMPOSE_DATABASE_URL=$external_database_url
+        POSTGRES_PASSWORD=$(random_token 40)
+        export POSTGRES_PASSWORD
+    fi
+
+    if [[ -f .env ]]; then
+        while true; do
+            printf 'Existing .env found. Use it or overwrite it? [u/o]: '
+            IFS= read -r overwrite_choice || fail 'input ended while reading the .env choice'
+            case ${overwrite_choice,,} in
+                ''|u|use)
+                    validate_existing_env "$database_mode"
+                    info 'Using existing .env.'
+                    break
+                    ;;
+                o|overwrite)
+                    env_backup=.env.backup.$(date +%Y%m%d%H%M%S).$$
+                    cp -p .env "$env_backup"
+                    chmod 600 "$env_backup"
+                    collect_new_env "$database_mode" "$external_database_url"
+                    info "Wrote a new .env; previous copy is $env_backup."
+                    break
+                    ;;
+            esac
+            printf 'Answer u or o.\n'
+        done
+    else
+        collect_new_env "$database_mode" "$external_database_url"
+        info 'Wrote a new .env.'
+    fi
+
+    compose config --quiet
+
+    if app_is_running; then
+        was_running=true
+        info 'Running application containers detected; upgrading after migrations.'
+    else
+        info 'No running application containers detected; performing a fresh start.'
+    fi
+
+    info "Pulling $APP_IMAGE."
+    docker pull "$APP_IMAGE"
+    compose pull traefik >/dev/null
+    if [[ $database_mode == compose ]]; then
+        compose pull db >/dev/null
+    fi
+
+    info 'Applying database migrations.'
+    if [[ $database_mode == compose ]]; then
+        compose run --rm migrate
+    else
+        compose run --rm --no-deps migrate
+    fi
+
+    if [[ $was_running == true ]]; then
+        info 'Restarting the application with the new image.'
+        compose up --detach --no-build --no-deps --force-recreate bot web
+    else
+        info 'Starting the application.'
+        compose up --detach --no-build --no-deps bot web
+    fi
+    compose up --detach --no-build traefik
+
+    info 'Deployment completed.'
+    compose ps
+}
+
+main "$@"

@@ -1,6 +1,6 @@
 """CLI: create an admin account for the web interface.
 
-Usage: python -m journal_bot.create_admin <email> [--password <password>]
+Usage: python -m journal_bot.interfaces.cli.create_admin <email> [--password <password>]
 
 Without --password the password is read interactively with hidden input.
 """
