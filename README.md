@@ -4,7 +4,7 @@ Comraide is a personal journal that lives in your Telegram chat. You write short
 
 There is nothing to set up about *what* you track. The bot has no fixed categories: if you start writing about reading time or water consumption, it invents a new category on the spot and keeps track from then on. It remembers stable facts about you — where you live, your weight, your occupation — so every new message is interpreted in context. It also understands ongoing activities: write `started a workout` and your follow-up messages attach to that workout until you tap the finish button.
 
-comraide is self-hosted. Everything runs on your own server and your journal lives in your own database — not with us, and not with any company you did not choose. The only external service that ever reads your message text is the AI model provider you pick yourself.
+Comraide is self-hosted. Everything runs on your own server and your journal lives in your own database — not with us, and not with any company you did not choose. The only external service that ever reads your message text is the AI model provider you pick yourself.
 
 ## Installation
 

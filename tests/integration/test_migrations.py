@@ -18,7 +18,7 @@ DEFAULT_TEST_DATABASE_URL = "postgresql+psycopg://postgres@localhost:5432/comrai
 
 
 def _base_test_url() -> str:
-    return os.environ.get("JOURNAL_TEST_DATABASE_URL", DEFAULT_TEST_DATABASE_URL)
+    return os.environ.get("COMRAIDE_TEST_DATABASE_URL", DEFAULT_TEST_DATABASE_URL)
 
 
 def _fresh_database() -> Iterator[tuple[str, URL]]:
