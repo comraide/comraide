@@ -64,6 +64,7 @@ def run_deploy(
     env.update(
         {
             "APP_IMAGE": "example/app:test",
+            "COMRAIDE_DEPLOY_FORCE_STDIN": "1",
             "DOCKER_MOCK_LOG": str(docker_log),
             "DOCKER_MOCK_PS": str(running_file),
             "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",

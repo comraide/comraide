@@ -48,7 +48,7 @@ prompt_value() {
     else
         printf '%s: ' "$prompt_text" >&2
     fi
-    IFS= read -r reply || fail "input ended while reading $prompt_text"
+    IFS= read -r reply <&9 || fail "input ended while reading $prompt_text"
     printf '%s' "${reply:-$default}"
 }
 
@@ -57,7 +57,7 @@ prompt_secret() {
     local reply
 
     printf '%s: ' "$prompt_text" >&2
-    IFS= read -r -s reply || fail "input ended while reading $prompt_text"
+    IFS= read -r -s reply <&9 || fail "input ended while reading $prompt_text"
     printf '\n' >&2
     printf '%s' "$reply"
 }
@@ -75,7 +75,7 @@ prompt_yes_no() {
 
     while true; do
         printf '%s %s: ' "$prompt_text" "$suffix" >&2
-        IFS= read -r reply || fail "input ended while reading $prompt_text"
+        IFS= read -r reply <&9 || fail "input ended while reading $prompt_text"
         normalized=${reply,,}
         if [[ -z $normalized ]]; then
             if [[ $default == yes ]]; then
@@ -344,6 +344,16 @@ main() {
     unset COMPOSE_DATABASE_URL
     local overwrite_choice env_backup was_running=false compose_version
 
+    tty_readable=false
+    if (true < /dev/tty) 2>/dev/null; then
+        tty_readable=true
+    fi
+    if [[ -z ${COMRAIDE_DEPLOY_FORCE_STDIN:-} ]] && [[ ! -t 0 ]] && [[ $tty_readable == true ]]; then
+        exec 9< /dev/tty
+    else
+        exec 9<&0
+    fi
+
     command -v docker >/dev/null 2>&1 || fail 'docker is required'
     docker compose version >/dev/null 2>&1 || fail 'Docker Compose v2 is required'
     compose_version=$(docker compose version --short 2>/dev/null || true)
@@ -369,7 +379,7 @@ main() {
     if [[ -f .env ]]; then
         while true; do
             printf 'Existing .env found. Use it or overwrite it? [u/o]: '
-            IFS= read -r overwrite_choice || fail 'input ended while reading the .env choice'
+            IFS= read -r overwrite_choice <&9 || fail 'input ended while reading the .env choice'
             case ${overwrite_choice,,} in
                 ''|u|use)
                     validate_existing_env "$database_mode"
