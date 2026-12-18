@@ -858,7 +858,7 @@ async def test_detected_english_never_fills_the_preference(
 async def test_unsupported_detected_language_is_stored_raw_but_replies_fall_back(
     application, session_factory, extractor, sender
 ) -> None:
-    extractor.when("Corri", event_result(["running"], {"distance_km": 5}, language="es"))
+    extractor.when("Corri", event_result(["running"], {"distance_km": 5}, language="pt"))
     await dispatch_update(
         application,
         make_update(
@@ -870,9 +870,28 @@ async def test_unsupported_detected_language_is_stored_raw_but_replies_fall_back
         ),
     )
     users = await fetch_users(session_factory)
-    assert users[0].language_code == "es"
-    # There is no Spanish catalog: the reply falls back instead of crashing.
+    assert users[0].language_code == "pt"
+    # There is no Portuguese catalog: the reply falls back instead of crashing.
     assert sender.sent_texts[-1].startswith("Saved:")
+
+
+async def test_detected_spanish_is_answered_in_spanish(
+    application, session_factory, extractor, sender
+) -> None:
+    extractor.when("corrí", event_result(["running"], {"distance_km": 5}, language="es"))
+    await dispatch_update(
+        application,
+        make_update(
+            update_id=1,
+            message_id=1,
+            text="Ayer corrí 5 km",
+            sent_at=utc_datetime(2026, 1, 1),
+            language_code=None,
+        ),
+    )
+    users = await fetch_users(session_factory)
+    assert users[0].language_code == "es"
+    assert sender.sent_texts[-1].startswith("Guardado:")
 
 
 async def test_reply_uses_detected_message_language_over_stored_locale(
@@ -931,6 +950,7 @@ async def test_language_command_keyboard_and_manual_choice_is_sticky(
     labels = [label for row in keyboard for label, _ in row]
     datas = [data for row in keyboard for _, data in row]
     assert "English" in labels
+    assert "Español" in labels
     assert "Русский" in labels
     assert "Automatic" in labels
     assert "lang:set:ru" in datas

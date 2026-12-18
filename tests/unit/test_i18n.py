@@ -40,7 +40,7 @@ def _placeholders(value: object) -> set[str]:
 
 
 def test_supported_locale_discovery_and_exact_normalization() -> None:
-    assert supported_locales() == {"en", "ru"}
+    assert supported_locales() == {"en", "es", "ru"}
     assert normalize_language_code("ru") == "ru"
     assert normalize_language_code("en") == "en"
     assert normalize_language_code("ru-RU") == "en"
@@ -78,17 +78,24 @@ def test_localized_simple_and_plural_messages() -> None:
     assert catalog_plural("ru", "stats.records", "stats.records_plural", 1) == "Запись: 1"
     assert catalog_plural("ru", "stats.records", "stats.records_plural", 2) == "Записи: 2"
     assert catalog_plural("ru", "stats.records", "stats.records_plural", 5) == "Записей: 5"
+    assert catalog_text("es", "bot.retrying") == "Reintentando el análisis."
+    assert catalog_plural("es", "stats.records", "stats.records_plural", 1) == "Registro: 1"
+    assert catalog_plural("es", "stats.records", "stats.records_plural", 5) == "Registros: 5"
 
 
 def test_extraction_prompts_are_externalized_per_locale() -> None:
     english_prompt = catalog_text("en", "llm.extraction.system")
     russian_prompt = catalog_text("ru", "llm.extraction.system")
+    spanish_prompt = catalog_text("es", "llm.extraction.system")
     assert english_prompt.startswith("You extract personal journal events")
     assert russian_prompt.startswith("Вы извлекаете события личного дневника")
+    assert spanish_prompt.startswith("Extraes eventos de un diario personal")
     assert "Input:" in english_prompt
     assert "Входной текст:" in russian_prompt
+    assert "Entrada:" in spanish_prompt
     assert '"events"' in english_prompt
     assert '"events"' in russian_prompt
+    assert '"events"' in spanish_prompt
 
 
 def test_missing_russian_translation_falls_back_to_english(
