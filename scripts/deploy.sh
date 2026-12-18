@@ -5,6 +5,8 @@ APP_IMAGE=${APP_IMAGE:-ghcr.io/comraide/comraide:latest}
 export APP_IMAGE
 COMPOSE_URL=${COMPOSE_URL:-https://raw.githubusercontent.com/comraide/comraide/master/compose.yaml}
 compose_profile_args=(--profile tls)
+database_mode=compose
+external_database_url=
 
 fail() {
     printf 'Error: %s\n' "$*" >&2
@@ -328,6 +330,45 @@ validate_existing_env() {
         value=$(require_env_value POSTGRES_PASSWORD)
         validate_not_placeholder "$value" 'POSTGRES_PASSWORD'
         [[ $value =~ ^[A-Za-z0-9]{12,}$ ]] || fail 'POSTGRES_PASSWORD must contain at least 12 letters or digits'
+    else
+        validate_database_url "$(require_env_value COMPOSE_DATABASE_URL)"
+    fi
+}
+
+ask_database_mode() {
+    if prompt_yes_no 'Start PostgreSQL with Docker Compose' yes; then
+        database_mode=compose
+        compose_profile_args+=(--profile compose-db)
+    else
+        database_mode=external
+        external_database_url=$(prompt_secret 'External PostgreSQL connection string')
+        validate_database_url "$external_database_url"
+    fi
+}
+
+derive_database_mode_from_env() {
+    local value
+
+    value=$(env_value COMPOSE_DATABASE_URL || true)
+    if [[ -n $value ]]; then
+        printf 'external'
+    else
+        printf 'compose'
+    fi
+}
+
+prepare_external_mode_from_env() {
+    local profiles
+
+    profiles=$(env_value COMPOSE_PROFILES || true)
+    case ",${profiles}," in
+        *,compose-db,*)
+            fail 'COMPOSE_DATABASE_URL is set but COMPOSE_PROFILES contains compose-db; remove compose-db or empty COMPOSE_DATABASE_URL'
+            ;;
+    esac
+    if [[ -z $(env_value POSTGRES_PASSWORD || true) ]]; then
+        POSTGRES_PASSWORD=$(random_token 40)
+        export POSTGRES_PASSWORD
     fi
 }
 
@@ -339,8 +380,6 @@ app_is_running() {
 }
 
 main() {
-    local database_mode=compose
-    local external_database_url=
     unset COMPOSE_DATABASE_URL
     local overwrite_choice env_backup was_running=false compose_version
 
@@ -364,24 +403,18 @@ main() {
     fi
     download_compose
 
-    if prompt_yes_no 'Start PostgreSQL with Docker Compose' yes; then
-        database_mode=compose
-        compose_profile_args+=(--profile compose-db)
-    else
-        database_mode=external
-        external_database_url=$(prompt_secret 'External PostgreSQL connection string')
-        validate_database_url "$external_database_url"
-        export COMPOSE_DATABASE_URL=$external_database_url
-        POSTGRES_PASSWORD=$(random_token 40)
-        export POSTGRES_PASSWORD
-    fi
-
     if [[ -f .env ]]; then
         while true; do
             printf 'Existing .env found. Use it or overwrite it? [u/o]: '
             IFS= read -r overwrite_choice <&9 || fail 'input ended while reading the .env choice'
             case ${overwrite_choice,,} in
                 ''|u|use)
+                    database_mode=$(derive_database_mode_from_env)
+                    if [[ $database_mode == compose ]]; then
+                        compose_profile_args+=(--profile compose-db)
+                    else
+                        prepare_external_mode_from_env
+                    fi
                     validate_existing_env "$database_mode"
                     info 'Using existing .env.'
                     break
@@ -390,6 +423,7 @@ main() {
                     env_backup=.env.backup.$(date +%Y%m%d%H%M%S).$$
                     cp -p .env "$env_backup"
                     chmod 600 "$env_backup"
+                    ask_database_mode
                     collect_new_env "$database_mode" "$external_database_url"
                     info "Wrote a new .env; previous copy is $env_backup."
                     break
@@ -398,6 +432,7 @@ main() {
             printf 'Answer u or o.\n'
         done
     else
+        ask_database_mode
         collect_new_env "$database_mode" "$external_database_url"
         info 'Wrote a new .env.'
     fi

@@ -115,6 +115,7 @@ WEB_SESSION_SECRET="secret"
 WEB_COOKIE_SECURE=true
 WEB_DOMAIN="comraide.example.com"
 TRAEFIK_ACME_EMAIL="ops@example.com"
+COMPOSE_DATABASE_URL="postgresql+psycopg://user:pass@external.example.com:5432/comraide"
 """
 
 
@@ -146,21 +147,36 @@ def test_deploy_downloads_compose_creates_env_and_starts_fresh_stack(tmp_path: P
 
 def test_deploy_external_database_restarts_running_application(tmp_path: Path) -> None:
     (tmp_path / ".env").write_text(existing_env())
-    database_url = "postgresql+psycopg://user:pass@external.example.com:5432/comraide"
-    input_text = f"n\n{database_url}\nu\n"
 
-    result, commands = run_deploy(tmp_path, input_text, running_services="bot\nweb\n")
+    result, commands = run_deploy(tmp_path, "u\n", running_services="bot\nweb\n")
 
     assert result.returncode == 0, result.stderr
     assert "Running application containers detected" in result.stdout
+    assert "Start PostgreSQL" not in result.stderr
     compose_prefix = "compose --profile tls"
-    command_suffix = f"COMPOSE_DATABASE_URL={database_url}"
-    migrate_command = f"{compose_prefix} run --rm --no-deps migrate | {command_suffix}"
+    migrate_command = f"{compose_prefix} run --rm --no-deps migrate | COMPOSE_DATABASE_URL="
     up_flags = "up --detach --no-build --no-deps --force-recreate"
-    restart_command = f"{compose_prefix} {up_flags} bot web | {command_suffix}"
+    restart_command = f"{compose_prefix} {up_flags} bot web | COMPOSE_DATABASE_URL="
     assert migrate_command in commands
     assert restart_command in commands
     assert not any(command.startswith("compose --profile tls pull db") for command in commands)
+
+
+def test_deploy_existing_compose_env_does_not_ask_database_question(tmp_path: Path) -> None:
+    compose_env = existing_env().replace(
+        'COMPOSE_DATABASE_URL="postgresql+psycopg://user:pass@external.example.com:5432/comraide"\n',
+        "",
+    )
+    (tmp_path / ".env").write_text(compose_env)
+
+    result, commands = run_deploy(tmp_path, "u\n")
+
+    assert result.returncode == 0, result.stderr
+    assert "Start PostgreSQL" not in result.stderr
+    compose_prefix = "compose --profile tls --profile compose-db"
+    assert f"{compose_prefix} run --rm migrate | COMPOSE_DATABASE_URL=" in commands
+    assert not any("--no-deps migrate" in command for command in commands)
+    assert any(command.startswith(f"{compose_prefix} pull db") for command in commands)
 
 
 def test_deploy_overwrites_env_after_confirmation(tmp_path: Path) -> None:
@@ -168,10 +184,11 @@ def test_deploy_overwrites_env_after_confirmation(tmp_path: Path) -> None:
     (tmp_path / ".env").write_text(original)
 
     database_url = "postgresql+psycopg://user:pass@external.example.com:5432/comraide"
-    input_text = f"n\n{database_url}\no\n" + new_env_input(compose_database=False)
+    input_text = f"o\nn\n{database_url}\n" + new_env_input(compose_database=False)
     result, _commands = run_deploy(tmp_path, input_text)
 
     assert result.returncode == 0, result.stderr
+    assert "Start PostgreSQL" in result.stderr
     backups = list(tmp_path.glob(".env.backup.*"))
     assert len(backups) == 1
     assert backups[0].read_text() == original
@@ -187,7 +204,7 @@ def test_deploy_rejects_insecure_cookie_setting_in_existing_env(tmp_path: Path) 
     insecure = existing_env().replace("WEB_COOKIE_SECURE=true", "WEB_COOKIE_SECURE=false")
     (tmp_path / ".env").write_text(insecure)
 
-    result, commands = run_deploy(tmp_path, "\nu\n")
+    result, commands = run_deploy(tmp_path, "u\n")
 
     assert result.returncode == 1
     assert "WEB_COOKIE_SECURE=true is required" in result.stderr
