@@ -1,7 +1,7 @@
 SHELL := /bin/sh
 
-JOURNAL_TEST_DATABASE_URL ?= postgresql+psycopg://postgres@localhost:5432/journal_bot_test
-export JOURNAL_TEST_DATABASE_URL
+COMRAIDE_TEST_DATABASE_URL ?= postgresql+psycopg://postgres@localhost:5432/comraide_test
+export COMRAIDE_TEST_DATABASE_URL
 
 .PHONY: setup migrate test check security eval compose-config bot web dev-frontend dev
 
@@ -21,7 +21,7 @@ check:
 	uv run coverage erase
 	uv run coverage run -m pytest
 	uv run coverage report --fail-under=80
-	DATABASE_URL='$(JOURNAL_TEST_DATABASE_URL)' uv run alembic check
+	DATABASE_URL='$(COMRAIDE_TEST_DATABASE_URL)' uv run alembic check
 
 security:
 	@set -e; \
@@ -38,10 +38,10 @@ compose-config:
 	docker compose config --quiet
 
 bot:
-	uv run python -m journal_bot
+	uv run python -m comraide
 
 web:
-	uv run python -m journal_bot.interfaces.web
+	uv run python -m comraide.interfaces.web
 
 dev-frontend:
 	cd frontend && npm run dev

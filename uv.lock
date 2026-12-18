@@ -360,6 +360,67 @@ wheels = [
 ]
 
 [[package]]
+name = "comraide"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "aiogram" },
+    { name = "alembic" },
+    { name = "argon2-cffi" },
+    { name = "babel" },
+    { name = "email-validator" },
+    { name = "fastapi" },
+    { name = "itsdangerous" },
+    { name = "openai" },
+    { name = "psycopg", extra = ["binary"] },
+    { name = "pydantic" },
+    { name = "pydantic-settings" },
+    { name = "python-dotenv" },
+    { name = "sqlalchemy" },
+    { name = "uvicorn", extra = ["standard"] },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "coverage" },
+    { name = "mypy" },
+    { name = "pip-audit" },
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+    { name = "pytest-cov" },
+    { name = "ruff" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "aiogram", specifier = "==3.34.0" },
+    { name = "alembic", specifier = "==1.20.1" },
+    { name = "argon2-cffi", specifier = "==25.1.0" },
+    { name = "babel", specifier = "==2.17.0" },
+    { name = "email-validator", specifier = "==2.4.0" },
+    { name = "fastapi", specifier = "==0.166.0" },
+    { name = "itsdangerous", specifier = "==2.2.0" },
+    { name = "openai", specifier = "==2.54.0" },
+    { name = "psycopg", extras = ["binary"], specifier = "==3.3.10" },
+    { name = "pydantic", specifier = "==2.14.4" },
+    { name = "pydantic-settings", specifier = "==2.16.4" },
+    { name = "python-dotenv", specifier = "==1.2.4" },
+    { name = "sqlalchemy", specifier = "==2.0.59" },
+    { name = "uvicorn", extras = ["standard"], specifier = "==0.56.0" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "coverage", specifier = "==7.18.0" },
+    { name = "mypy", specifier = "==1.20.2" },
+    { name = "pip-audit", specifier = "==2.10.1" },
+    { name = "pytest", specifier = "==9.0.3" },
+    { name = "pytest-asyncio", specifier = "==1.5.0" },
+    { name = "pytest-cov", specifier = "==7.1.0" },
+    { name = "ruff", specifier = "==0.17.6" },
+]
+
+[[package]]
 name = "coverage"
 version = "7.18.0"
 source = { registry = "https://pypi.org/simple" }
@@ -648,67 +709,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/f5/a7/3275d24f9f49ecde567c874c84616dca4049e096d6625f9a55ecfc50fee9/jiter-0.20.1-cp315-cp315t-win32.whl", hash = "sha256:757a2d5623ddac09051894761dd5ffad0a4d38ad742966d51b00ae40718689f6", size = 269929, upload-time = "2026-12-16T22:16:55.232Z" },
     { url = "https://files.pythonhosted.org/packages/14/fa/f34d2efbae77e9f0185bcb8e8333205b172f5efc22245c8f6772c596e989/jiter-0.20.1-cp315-cp315t-win_amd64.whl", hash = "sha256:d1ecc1a486a7b360cdc06f986487b1646855323fe374db8ef93cca299651674e", size = 322316, upload-time = "2026-12-16T22:16:56.523Z" },
     { url = "https://files.pythonhosted.org/packages/07/ed/f9810ac96acdba44095db06f73055dd7abe8c98650b54213c4d8ac4cb7a7/jiter-0.20.1-cp315-cp315t-win_arm64.whl", hash = "sha256:e93187107ab2f759ec7079e9a903695a1609712d676c589e84bd832adde4f70b", size = 256027, upload-time = "2026-12-16T22:16:57.856Z" },
-]
-
-[[package]]
-name = "journal-bot"
-version = "0.1.0"
-source = { editable = "." }
-dependencies = [
-    { name = "aiogram" },
-    { name = "alembic" },
-    { name = "argon2-cffi" },
-    { name = "babel" },
-    { name = "email-validator" },
-    { name = "fastapi" },
-    { name = "itsdangerous" },
-    { name = "openai" },
-    { name = "psycopg", extra = ["binary"] },
-    { name = "pydantic" },
-    { name = "pydantic-settings" },
-    { name = "python-dotenv" },
-    { name = "sqlalchemy" },
-    { name = "uvicorn", extra = ["standard"] },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "coverage" },
-    { name = "mypy" },
-    { name = "pip-audit" },
-    { name = "pytest" },
-    { name = "pytest-asyncio" },
-    { name = "pytest-cov" },
-    { name = "ruff" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "aiogram", specifier = "==3.34.0" },
-    { name = "alembic", specifier = "==1.20.1" },
-    { name = "argon2-cffi", specifier = "==25.1.0" },
-    { name = "babel", specifier = "==2.17.0" },
-    { name = "email-validator", specifier = "==2.4.0" },
-    { name = "fastapi", specifier = "==0.166.0" },
-    { name = "itsdangerous", specifier = "==2.2.0" },
-    { name = "openai", specifier = "==2.54.0" },
-    { name = "psycopg", extras = ["binary"], specifier = "==3.3.10" },
-    { name = "pydantic", specifier = "==2.14.4" },
-    { name = "pydantic-settings", specifier = "==2.16.4" },
-    { name = "python-dotenv", specifier = "==1.2.4" },
-    { name = "sqlalchemy", specifier = "==2.0.59" },
-    { name = "uvicorn", extras = ["standard"], specifier = "==0.56.0" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "coverage", specifier = "==7.18.0" },
-    { name = "mypy", specifier = "==1.20.2" },
-    { name = "pip-audit", specifier = "==2.10.1" },
-    { name = "pytest", specifier = "==9.0.3" },
-    { name = "pytest-asyncio", specifier = "==1.5.0" },
-    { name = "pytest-cov", specifier = "==7.1.0" },
-    { name = "ruff", specifier = "==0.17.6" },
 ]
 
 [[package]]

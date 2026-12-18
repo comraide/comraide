@@ -26,13 +26,13 @@ services:
     restart: unless-stopped
     profiles: ["compose-db"]
     environment:
-      POSTGRES_DB: journal
-      POSTGRES_USER: journal
+      POSTGRES_DB: comraide
+      POSTGRES_USER: comraide
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     volumes:
       - postgres_data:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U journal -d journal"]
+      test: ["CMD-SHELL", "pg_isready -U comraide -d comraide"]
       interval: 2s
       timeout: 3s
       retries: 30
@@ -43,7 +43,7 @@ services:
     build: .
     env_file: .env
     environment:
-      DATABASE_URL: ${COMPOSE_DATABASE_URL:-postgresql+psycopg://journal:${POSTGRES_PASSWORD}@db:5432/journal}
+      DATABASE_URL: ${COMPOSE_DATABASE_URL:-postgresql+psycopg://comraide:${POSTGRES_PASSWORD}@db:5432/comraide}
     depends_on:
       db:
         condition: service_healthy
@@ -56,11 +56,11 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
-      DATABASE_URL: ${COMPOSE_DATABASE_URL:-postgresql+psycopg://journal:${POSTGRES_PASSWORD}@db:5432/journal}
+      DATABASE_URL: ${COMPOSE_DATABASE_URL:-postgresql+psycopg://comraide:${POSTGRES_PASSWORD}@db:5432/comraide}
     depends_on:
       migrate:
         condition: service_completed_successfully
-    command: ["python", "-m", "journal_bot"]
+    command: ["python", "-m", "comraide"]
 
   web:
     image: ${APP_IMAGE:-ghcr.io/comraide/comraide:latest}
@@ -68,7 +68,7 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
-      DATABASE_URL: ${COMPOSE_DATABASE_URL:-postgresql+psycopg://journal:${POSTGRES_PASSWORD}@db:5432/journal}
+      DATABASE_URL: ${COMPOSE_DATABASE_URL:-postgresql+psycopg://comraide:${POSTGRES_PASSWORD}@db:5432/comraide}
       WEB_HOST: 0.0.0.0
       WEB_PORT: "8000"
     depends_on:
@@ -78,11 +78,11 @@ services:
       - "127.0.0.1:8080:8000"
     labels:
       - traefik.enable=true
-      - 'traefik.http.routers.journal-web.rule=Host(`${WEB_DOMAIN:-localhost}`)'
-      - traefik.http.routers.journal-web.entrypoints=websecure
-      - traefik.http.routers.journal-web.tls.certresolver=letsencrypt
-      - traefik.http.services.journal-web.loadbalancer.server.port=8000
-    command: ["python", "-m", "journal_bot.interfaces.web"]
+      - 'traefik.http.routers.comraide-web.rule=Host(`${WEB_DOMAIN:-localhost}`)'
+      - traefik.http.routers.comraide-web.entrypoints=websecure
+      - traefik.http.routers.comraide-web.tls.certresolver=letsencrypt
+      - traefik.http.services.comraide-web.loadbalancer.server.port=8000
+    command: ["python", "-m", "comraide.interfaces.web"]
 
 volumes:
   postgres_data:

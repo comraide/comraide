@@ -4,13 +4,13 @@ from datetime import UTC, datetime, timedelta
 
 from aiogram.types import CallbackQuery, Chat, Message, Update, User
 
-from journal_bot.domain.extraction import (
+from comraide.domain.extraction import (
     ExtractionError,
     ExtractionInput,
     ExtractionResult,
     validate_extraction_payload,
 )
-from journal_bot.domain.ports import SentMessageInfo, TelegramSendError
+from comraide.domain.ports import SentMessageInfo, TelegramSendError
 
 USER_ID = 42
 CHAT_ID = 42

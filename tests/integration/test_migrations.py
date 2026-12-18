@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from alembic import command
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_TEST_DATABASE_URL = "postgresql+psycopg://postgres@localhost:5432/journal_bot_test"
+DEFAULT_TEST_DATABASE_URL = "postgresql+psycopg://postgres@localhost:5432/comraide_test"
 
 
 def _base_test_url() -> str:
@@ -23,7 +23,7 @@ def _base_test_url() -> str:
 
 def _fresh_database() -> Iterator[tuple[str, URL]]:
     base_url = make_url(_base_test_url())
-    database = f"journal_bot_migration_test_{uuid.uuid4().hex[:12]}"
+    database = f"comraide_migration_test_{uuid.uuid4().hex[:12]}"
     admin_url = base_url.set(database="postgres")
     migration_url = base_url.set(database=database)
     admin_engine = create_engine(admin_url, isolation_level="AUTOCOMMIT")

@@ -5,8 +5,8 @@ from importlib.resources import files
 from babel.messages.catalog import Catalog, Message
 from babel.messages.pofile import read_po
 
-import journal_bot.shared.i18n as i18n
-from journal_bot.shared.i18n import (
+import comraide.shared.i18n as i18n
+from comraide.shared.i18n import (
     catalog_plural,
     catalog_text,
     normalize_language_code,
@@ -16,11 +16,11 @@ from journal_bot.shared.i18n import (
 
 def _catalog(locale: str) -> Catalog:
     resource = (
-        files("journal_bot.shared")
+        files("comraide.shared")
         .joinpath("locales")
         .joinpath(locale)
         .joinpath("LC_MESSAGES")
-        .joinpath("journal_bot.po")
+        .joinpath("comraide.po")
     )
     with resource.open("rb") as source:
         return read_po(source, locale=locale)

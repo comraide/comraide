@@ -11,17 +11,17 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from alembic import command
-from journal_bot.infrastructure.persistence.database import (
+from comraide.infrastructure.persistence.database import (
     create_engine_for_url,
     create_session_factory,
 )
-from journal_bot.infrastructure.persistence.models import EventRow, MessageRow, UserFactRow, UserRow
-from journal_bot.interfaces.telegram.polling import build_application
-from journal_bot.shared.config import Settings
+from comraide.infrastructure.persistence.models import EventRow, MessageRow, UserFactRow, UserRow
+from comraide.interfaces.telegram.polling import build_application
+from comraide.shared.config import Settings
 from tests.helpers import CHAT_ID, TEST_TIMEZONE, USER_ID, FakeSender, ScriptedExtractor
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_TEST_DATABASE_URL = "postgresql+psycopg://postgres@localhost:5432/journal_bot_test"
+DEFAULT_TEST_DATABASE_URL = "postgresql+psycopg://postgres@localhost:5432/comraide_test"
 
 
 def _test_url() -> str:
@@ -91,7 +91,7 @@ def settings() -> Settings:
     return Settings(
         telegram_bot_token="test-token",
         allowed_user_ids=frozenset({USER_ID}),
-        database_url="postgresql+psycopg://postgres@localhost:5432/journal_bot_test",
+        database_url="postgresql+psycopg://postgres@localhost:5432/comraide_test",
         timezone=TEST_TIMEZONE,
         openai_base_url="http://model.invalid/v1",
         openai_api_key="test-key",

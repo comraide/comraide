@@ -21,7 +21,7 @@ export function Layout() {
         <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3">
           <nav className="flex items-center gap-2">
             <span className="mr-4 text-sm font-semibold tracking-wide text-slate-100">
-              Journal Admin
+              Comraide Admin
             </span>
             <NavLink to="/users" className={linkClass}>
               Users

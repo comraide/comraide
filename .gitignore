@@ -13,4 +13,4 @@ __pycache__/
 # frontend
 frontend/node_modules/
 frontend/dist/
-src/journal_bot/web/static/
+src/comraide/web/static/

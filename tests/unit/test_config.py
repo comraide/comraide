@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from journal_bot.shared.config import Settings
+from comraide.shared.config import Settings
 
 
 def valid_settings_kwargs() -> dict[str, object]:

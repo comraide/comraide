@@ -249,7 +249,7 @@ collect_new_env() {
             info 'Generated a random PostgreSQL password.'
         fi
         [[ $postgres_password =~ ^[A-Za-z0-9]{12,}$ ]] || fail 'POSTGRES_PASSWORD must contain at least 12 letters or digits'
-        database_url="postgresql+psycopg://journal:${postgres_password}@db:5432/journal"
+        database_url="postgresql+psycopg://comraide:${postgres_password}@db:5432/comraide"
     else
         compose_profiles=tls
         compose_database_url=$external_database_url

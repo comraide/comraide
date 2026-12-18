@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "journal-bot"
+name = "comraide"
 version = "0.1.0"
 description = "Self-hosted personal Telegram journal"
 readme = "README.md"
@@ -43,7 +43,7 @@ testpaths = ["tests"]
 
 [tool.coverage.run]
 branch = true
-source = ["src/journal_bot"]
+source = ["src/comraide"]
 
 [tool.coverage.report]
 fail_under = 80
@@ -70,13 +70,13 @@ allow-multiline = false
 "tests/**" = ["S101", "S105", "S106", "S603", "S607"]
 "scripts/evaluate_model.py" = ["T201"]
 "scripts/dev.py" = ["S603", "S607", "T201"]
-"src/journal_bot/interfaces/cli/create_admin.py" = ["T201"]
+"src/comraide/interfaces/cli/create_admin.py" = ["T201"]
 
 [tool.mypy]
 python_version = "3.15"
 strict = true
 mypy_path = "src"
-packages = ["journal_bot"]
+packages = ["comraide"]
 plugins = ["pydantic.mypy"]
 warn_unused_ignores = true
 warn_redundant_casts = true

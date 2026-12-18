@@ -5,16 +5,16 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.sql.expression import select
 from starlette.testclient import TestClient
 
-import journal_bot.interfaces.cli.create_admin as cli
-from journal_bot.infrastructure.persistence.models import (
+import comraide.interfaces.cli.create_admin as cli
+from comraide.infrastructure.persistence.models import (
     AdminRow,
     EventRow,
     MessageRow,
     UserFactRow,
     UserRow,
 )
-from journal_bot.infrastructure.security import hash_password
-from journal_bot.interfaces.web.app import create_app
+from comraide.infrastructure.security import hash_password
+from comraide.interfaces.web.app import create_app
 
 ADMIN_EMAIL = "admin@example.com"
 ADMIN_PASSWORD = "correct-horse-battery"

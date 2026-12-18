@@ -94,7 +94,7 @@ def new_env_input(compose_database: bool = True) -> str:
             "model-key",
             "model-name",
             "",
-            "journal.example.com",
+            "comraide.example.com",
             "ops@example.com",
             "",
         ]
@@ -104,7 +104,7 @@ def new_env_input(compose_database: bool = True) -> str:
 
 def existing_env() -> str:
     return """TELEGRAM_BOT_TOKEN="token"
-DATABASE_URL="postgresql+psycopg://user:pass@external.example.com:5432/journal"
+DATABASE_URL="postgresql+psycopg://user:pass@external.example.com:5432/comraide"
 POSTGRES_PASSWORD="notusednotused"
 TIMEZONE="UTC"
 OPENAI_BASE_URL="https://api.openai.com/v1"
@@ -112,7 +112,7 @@ OPENAI_API_KEY="key"
 OPENAI_MODEL="model"
 WEB_SESSION_SECRET="secret"
 WEB_COOKIE_SECURE=true
-WEB_DOMAIN="journal.example.com"
+WEB_DOMAIN="comraide.example.com"
 TRAEFIK_ACME_EMAIL="ops@example.com"
 """
 
@@ -125,14 +125,14 @@ def test_deploy_downloads_compose_creates_env_and_starts_fresh_stack(tmp_path: P
     env_text = (tmp_path / ".env").read_text()
     assert 'TELEGRAM_BOT_TOKEN="secret-token"' in env_text
     assert 'WEB_COOKIE_SECURE=true' in env_text
-    assert 'WEB_DOMAIN="journal.example.com"' in env_text
+    assert 'WEB_DOMAIN="comraide.example.com"' in env_text
     assert 'COMPOSE_PROFILES=compose-db,tls' in env_text
     assert 'COMPOSE_DATABASE_URL=' in env_text
 
     password_match = re.search(r'^POSTGRES_PASSWORD="([0-9a-f]{40})"$', env_text, re.MULTILINE)
     assert password_match is not None
     password = password_match.group(1)
-    assert f'DATABASE_URL="postgresql+psycopg://journal:{password}@db:5432/journal"' in env_text
+    assert f'DATABASE_URL="postgresql+psycopg://comraide:{password}@db:5432/comraide"' in env_text
 
     compose_prefix = "compose --profile tls --profile compose-db"
     assert "pull example/app:test | COMPOSE_DATABASE_URL=" in commands
@@ -145,7 +145,7 @@ def test_deploy_downloads_compose_creates_env_and_starts_fresh_stack(tmp_path: P
 
 def test_deploy_external_database_restarts_running_application(tmp_path: Path) -> None:
     (tmp_path / ".env").write_text(existing_env())
-    database_url = "postgresql+psycopg://user:pass@external.example.com:5432/journal"
+    database_url = "postgresql+psycopg://user:pass@external.example.com:5432/comraide"
     input_text = f"n\n{database_url}\nu\n"
 
     result, commands = run_deploy(tmp_path, input_text, running_services="bot\nweb\n")
@@ -166,7 +166,7 @@ def test_deploy_overwrites_env_after_confirmation(tmp_path: Path) -> None:
     original = "TELEGRAM_BOT_TOKEN=old\n"
     (tmp_path / ".env").write_text(original)
 
-    database_url = "postgresql+psycopg://user:pass@external.example.com:5432/journal"
+    database_url = "postgresql+psycopg://user:pass@external.example.com:5432/comraide"
     input_text = f"n\n{database_url}\no\n" + new_env_input(compose_database=False)
     result, _commands = run_deploy(tmp_path, input_text)
 

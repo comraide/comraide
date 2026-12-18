@@ -7,9 +7,9 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
 
-from journal_bot.domain.extraction import ExtractionError, ExtractionInput
-from journal_bot.infrastructure.llm import OpenAIEventExtractor
-from journal_bot.shared.config import get_settings
+from comraide.domain.extraction import ExtractionError, ExtractionInput
+from comraide.infrastructure.llm import OpenAIEventExtractor
+from comraide.shared.config import get_settings
 
 
 @dataclass(frozen=True)

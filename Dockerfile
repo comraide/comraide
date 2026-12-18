@@ -29,4 +29,4 @@ RUN uv sync --frozen --no-dev --no-editable \
 COPY --from=frontend-build --chown=appuser:appuser /build/dist ./frontend-dist
 
 USER appuser
-CMD ["python", "-m", "journal_bot"]
+CMD ["python", "-m", "comraide"]

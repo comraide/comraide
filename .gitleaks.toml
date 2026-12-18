@@ -1,4 +1,4 @@
-title = "journal-bot gitleaks configuration"
+title = "comraide gitleaks configuration"
 
 [extend]
 useDefault = true

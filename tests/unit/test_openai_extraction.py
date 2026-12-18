@@ -6,9 +6,9 @@ from types import SimpleNamespace
 import pytest
 from openai import APITimeoutError
 
-from journal_bot.domain.extraction import ExtractionError, ExtractionInput
-from journal_bot.domain.memory import UserFact
-from journal_bot.infrastructure.llm import OpenAIEventExtractor
+from comraide.domain.extraction import ExtractionError, ExtractionInput
+from comraide.domain.memory import UserFact
+from comraide.infrastructure.llm import OpenAIEventExtractor
 
 
 def make_extractor(*, structured_output: bool = True) -> OpenAIEventExtractor:
@@ -264,7 +264,7 @@ async def test_llm_request_and_response_are_logged_at_debug(
     with caplog.at_level(logging.DEBUG):
         await extractor.extract(extraction_input(long_text))
 
-    messages = [r.getMessage() for r in caplog.records if r.name == "journal_bot.llm"]
+    messages = [r.getMessage() for r in caplog.records if r.name == "comraide.llm"]
     request = [m for m in messages if m.startswith("llm request")]
     assert len(request) == 1
     assert "model=test-model" in request[0]

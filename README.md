@@ -1,4 +1,4 @@
-# Personal Telegram journal
+# comraide
 
 A self-hosted bot for private-chat users. It stores each user's text messages in PostgreSQL, analyzes each message independently through a configured OpenAI-compatible endpoint and returns localized confirmations, per-user record lists and simple totals. English is the default interface and Russian is available for users whose Telegram language code is exactly `ru`. A web admin interface (FastAPI + React) lets the operator manage admin accounts and inspect users' message history with parsed events.
 
@@ -36,6 +36,8 @@ You need Docker with Docker Compose v2.20.2 or newer, a Telegram bot token and a
 
    Compose database migration note: the `db` service now belongs to the `compose-db` profile. New installations copying `.env.example` enable it automatically; an existing `.env` needs `COMPOSE_PROFILES=compose-db` for plain manual Compose commands. The production installer passes the correct profile itself. The PostgreSQL 18 image stores data below `/var/lib/postgresql`; operators carrying forward a volume initialized with the pre-18 `/var/lib/postgresql/data` layout must first restructure it into the versioned layout or use a verified logical backup and restore.
 
+   Database name migration note: the Compose-managed PostgreSQL role and database are now named `comraide` instead of `journal`. Fresh installations are unaffected. A volume initialized before the rename still contains the `journal` role and database because PostgreSQL uses `POSTGRES_USER` and `POSTGRES_DB` only during first initialization. Before upgrading such an installation, either rename them inside the running database (`ALTER DATABASE journal RENAME TO comraide;` and `ALTER USER journal RENAME TO comraide;`, keeping the existing password) or set `COMPOSE_DATABASE_URL` in `.env` to the old `postgresql+psycopg://journal:<password>@db:5432/journal` connection string. The same rename invalidates existing web admin sessions because the session cookie is now named `comraide_admin_session`; admins simply sign in again.
+
    For a local endpoint without JSON Schema support, set `OPENAI_STRUCTURED_OUTPUT=false`; the request then uses a plain JSON object while strict local Pydantic validation still applies. Request time, output size and retry count are bounded by `OPENAI_TIMEOUT_SECONDS`, `OPENAI_MAX_OUTPUT_TOKENS` and `EXTRACTION_MAX_RETRIES`.
 
 2. Validate the configuration and start the services:
@@ -50,7 +52,7 @@ You need Docker with Docker Compose v2.20.2 or newer, a Telegram bot token and a
 3. Create the first admin account and sign in:
 
    ```sh
-   docker compose exec web python -m journal_bot.interfaces.cli.create_admin you@example.com
+   docker compose exec web python -m comraide.interfaces.cli.create_admin you@example.com
    ```
 
    The command prompts for the password with hidden input (use `--password` only for scripted setups; 12+ characters required). Then open `http://127.0.0.1:8080` in a browser.
@@ -92,7 +94,7 @@ The installer:
 Traefik exposes only the admin web interface. It redirects HTTP to HTTPS, obtains and renews the certificate automatically and forwards requests to the FastAPI process. Telegram uses outbound long polling, so the bot itself needs no inbound port or Telegram webhook. After the first successful start, create the initial admin account:
 
 ```sh
-docker compose exec web python -m journal_bot.interfaces.cli.create_admin you@example.com
+docker compose exec web python -m comraide.interfaces.cli.create_admin you@example.com
 ```
 
 Then open `https://your-admin-dns-name`. For later upgrades, rerun the same `deploy.sh` in the same directory, choose to use the existing `.env` and answer the database question again. The script detects the running application, runs migrations and recreates the application containers with the newly pulled image. It does not use registry credentials; the image package must be public, or the operator must authenticate Docker separately before running it.
@@ -123,7 +125,7 @@ The `web` compose service serves a React single-page admin interface and its JSO
 
 ## Architecture
 
-The backend follows domain-driven design as one bounded context in a hexagonal ports-and-adapters layout under `src/journal_bot/`:
+The backend follows domain-driven design as one bounded context in a hexagonal ports-and-adapters layout under `src/comraide/`:
 
 - `domain/` — pure value objects, domain rules and port protocols; no framework imports
 - `application/` — use-case services wired only to domain ports
@@ -145,7 +147,7 @@ Alongside events, the model extracts stable long-term facts about the user from 
 
 The bot detects the language of every processed message through the model and answers in the message language when a catalog exists for it. The stored `users.language_code` preference is filled only while empty: by the Telegram `from_user.language_code` value when present (NULL never changes anything) and by a detected non-English message language (detected English never fills, since English is the fallback anyway). `/language` shows an inline keyboard with every available locale plus an automatic option; a manual choice is never overwritten by automatic sources, and automatic resets the preference. Exact `ru` selects Russian, exact `es` selects Spanish, exact `en` selects English; absent or unsupported codes fall back to English without rewriting the stored raw value. Command responses, reports, analysis-failure messages and the LLM extraction prompt use the stored effective locale. Slash command names, tags and measurement key names stay the same in every locale.
 
-Message catalogs and LLM prompts live outside Python code in `src/journal_bot/shared/locales/<locale>/LC_MESSAGES/journal_bot.po`. The runtime discovers catalog directories that contain this file. Adding a future language therefore starts with a new gettext catalog and tests.
+Message catalogs and LLM prompts live outside Python code in `src/comraide/shared/locales/<locale>/LC_MESSAGES/comraide.po`. The runtime discovers catalog directories that contain this file. Adding a future language therefore starts with a new gettext catalog and tests.
 
 ## Bot commands
 
@@ -167,7 +169,7 @@ Message catalogs and LLM prompts live outside Python code in `src/journal_bot/sh
 
 ## Running locally without Docker Compose
 
-You need a configured `.env` whose `DATABASE_URL` points to your local PostgreSQL, plus `make setup` once. Settings load `.env` automatically. Apply migrations first (`make migrate`) and create an admin once (`uv run python -m journal_bot.interfaces.cli.create_admin you@example.com`).
+You need a configured `.env` whose `DATABASE_URL` points to your local PostgreSQL, plus `make setup` once. Settings load `.env` automatically. Apply migrations first (`make migrate`) and create an admin once (`uv run python -m comraide.interfaces.cli.create_admin you@example.com`).
 
 The simplest option is one command for everything:
 
@@ -185,13 +187,13 @@ To run the processes individually instead, use three terminals:
 | `make web` | web API on `http://127.0.0.1:8000` |
 | `make dev-frontend` | Vite dev server on `http://localhost:5173` with API proxy to port 8000 |
 
-For production-like static serving without Vite, build once (`cd frontend && npm run build`) and run the web process with `WEB_STATIC_DIR=frontend/dist uv run python -m journal_bot.interfaces.web`; everything is then served directly on `http://127.0.0.1:8000`. The variable is needed locally because the packaged static directory only exists inside the container image.
+For production-like static serving without Vite, build once (`cd frontend && npm run build`) and run the web process with `WEB_STATIC_DIR=frontend/dist uv run python -m comraide.interfaces.web`; everything is then served directly on `http://127.0.0.1:8000`. The variable is needed locally because the packaged static directory only exists inside the container image.
 
 With `WEB_SESSION_SECRET` unset, every web process restart invalidates all admin sessions.
 
 ## Development and quality checks
 
-You need Python 3.15, uv, PostgreSQL 18 and Node.js 24 for frontend work. Local integration tests use the separate `journal_bot_test` database on `localhost` by default; override it with `JOURNAL_TEST_DATABASE_URL`. The database name must contain `test`, otherwise the test setup refuses to run.
+You need Python 3.15, uv, PostgreSQL 18 and Node.js 24 for frontend work. Local integration tests use the separate `comraide_test` database on `localhost` by default; override it with `JOURNAL_TEST_DATABASE_URL`. The database name must contain `test`, otherwise the test setup refuses to run.
 
 | Command | Purpose |
 |---|---|
@@ -207,7 +209,7 @@ You need Python 3.15, uv, PostgreSQL 18 and Node.js 24 for frontend work. Local 
 | `cd frontend && npm test` | vitest component tests |
 | `cd frontend && npm run build` | production static build into `frontend/dist` |
 
-For local backend work on the web API, run `uv run python -m journal_bot.interfaces.web` (defaults to `127.0.0.1:8000`) with the frontend dev server in another terminal.
+For local backend work on the web API, run `uv run python -m comraide.interfaces.web` (defaults to `127.0.0.1:8000`) with the frontend dev server in another terminal.
 
 `make eval` may make paid requests to the selected endpoint and does not run in CI. Normal tests use fake Telegram/model transports; development and CI do not need real keys.
 
@@ -220,14 +222,14 @@ The operator controls backup scheduling and retention. Example logical backup fr
 
 ```sh
 mkdir -p backups
-docker compose exec -T db pg_dump -U journal --clean --if-exists journal > backups/journal.sql
+docker compose exec -T db pg_dump -U comraide --clean --if-exists comraide > backups/comraide.sql
 ```
 
-Restore first into a separate database, for example `journal_restore`, not over the working database:
+Restore first into a separate database, for example `comraide_restore`, not over the working database:
 
 ```sh
-docker compose exec -T db createdb -U journal journal_restore
-docker compose exec -T db psql -v ON_ERROR_STOP=1 -U journal -d journal_restore < backups/journal.sql
+docker compose exec -T db createdb -U comraide comraide_restore
+docker compose exec -T db psql -v ON_ERROR_STOP=1 -U comraide -d comraide_restore < backups/comraide.sql
 ```
 
 After verifying the restored copy, the operator decides whether to switch. These commands do not delete the working database.

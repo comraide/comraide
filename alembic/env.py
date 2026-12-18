@@ -6,7 +6,7 @@ from dotenv import load_dotenv
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from alembic import context
-from journal_bot.infrastructure.persistence.models import Base
+from comraide.infrastructure.persistence.models import Base
 
 load_dotenv()
 config = context.config

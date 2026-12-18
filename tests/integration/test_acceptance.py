@@ -5,16 +5,16 @@ from datetime import UTC, date, timedelta
 import pytest
 from sqlalchemy.exc import SQLAlchemyError
 
-import journal_bot.infrastructure.persistence.repositories as repositories
-from journal_bot.domain.extraction import ExtractionError
-from journal_bot.domain.journal import InboundObservation
-from journal_bot.domain.ports import PersistenceError
-from journal_bot.infrastructure.persistence.database import (
+import comraide.infrastructure.persistence.repositories as repositories
+from comraide.domain.extraction import ExtractionError
+from comraide.domain.journal import InboundObservation
+from comraide.domain.ports import PersistenceError
+from comraide.infrastructure.persistence.database import (
     create_engine_for_url,
     create_session_factory,
 )
-from journal_bot.infrastructure.persistence.repositories import stats_events, upsert_inbound
-from journal_bot.interfaces.telegram.polling import build_application, dispatch_update
+from comraide.infrastructure.persistence.repositories import stats_events, upsert_inbound
+from comraide.interfaces.telegram.polling import build_application, dispatch_update
 from tests.conftest import (
     fetch_events,
     fetch_facts,
@@ -1142,7 +1142,7 @@ async def test_send_failure_does_not_invalidate_committed_event(
 
 async def test_database_failure_prevents_reply_and_inference(settings, extractor, sender) -> None:
     bad_engine = create_engine_for_url(
-        "postgresql+psycopg://postgres@localhost:59999/journal_bot_test",
+        "postgresql+psycopg://postgres@localhost:59999/comraide_test",
         pool_size=1,
     )
     bad_factory = create_session_factory(bad_engine)
@@ -1263,7 +1263,7 @@ async def test_debug_logging_emits_truncated_colored_categories(
             ),
         )
 
-    inbound = [r for r in caplog.records if r.name == "journal_bot.telegram.in"]
+    inbound = [r for r in caplog.records if r.name == "comraide.telegram.in"]
     assert len(inbound) == 1
     inbound_message = inbound[0].getMessage()
     assert "message received" in inbound_message
@@ -1271,16 +1271,16 @@ async def test_debug_logging_emits_truncated_colored_categories(
     assert "x" * 100 + "..." in inbound_message
     assert "x" * 101 not in inbound_message
 
-    outbound = [r for r in caplog.records if r.name == "journal_bot.telegram.out"]
+    outbound = [r for r in caplog.records if r.name == "comraide.telegram.out"]
     assert len(outbound) == 1
     assert "answer sent" in outbound[0].getMessage()
 
-    sql = [r for r in caplog.records if r.name.startswith("journal_bot.sql")]
+    sql = [r for r in caplog.records if r.name.startswith("comraide.sql")]
     assert sql
     assert any("params=" in r.getMessage() for r in sql)
     # Data-changing statements route to the write logger, reads to the read logger.
-    writes = [r for r in caplog.records if r.name == "journal_bot.sql.write"]
-    reads = [r for r in caplog.records if r.name == "journal_bot.sql.read"]
+    writes = [r for r in caplog.records if r.name == "comraide.sql.write"]
+    reads = [r for r in caplog.records if r.name == "comraide.sql.read"]
     assert any("INSERT INTO messages" in r.getMessage() for r in writes)
     assert not any("INSERT" in r.getMessage() for r in reads)
     assert any("SELECT" in r.getMessage() for r in reads)
@@ -1302,9 +1302,9 @@ async def test_info_level_does_not_emit_content_entries(
         )
 
     content_loggers = {
-        "journal_bot.telegram.in",
-        "journal_bot.telegram.out",
-        "journal_bot.sql",
+        "comraide.telegram.in",
+        "comraide.telegram.out",
+        "comraide.sql",
     }
     assert not [r for r in caplog.records if r.name in content_loggers]
 

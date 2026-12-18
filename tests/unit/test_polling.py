@@ -2,8 +2,8 @@ import asyncio
 import contextlib
 import logging
 
-from journal_bot.domain.ports import PersistenceError
-from journal_bot.interfaces.telegram.polling import polling_loop
+from comraide.domain.ports import PersistenceError
+from comraide.interfaces.telegram.polling import polling_loop
 from tests.helpers import make_update, utc_datetime
 
 
@@ -71,7 +71,7 @@ async def test_database_failure_log_contains_traceback_and_update_context(caplog
     records = [
         record
         for record in caplog.records
-        if record.name == "journal_bot.interfaces.telegram.polling"
+        if record.name == "comraide.interfaces.telegram.polling"
         and record.levelno == logging.ERROR
     ]
     assert len(records) == 1
