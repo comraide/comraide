@@ -1,5 +1,7 @@
 # Comraide
 
+**[comraide.org](https://comraide.org/) · [Try the demo bot @comraidebot](https://t.me/comraidebot)**
+
 Comraide is a personal journal that lives in your Telegram chat. You write short messages about your life — a workout, a meal, a trip, how you feel — and the bot understands what you wrote, files it away and confirms what it saved. Later you can ask it for lists and totals: how far you ran in November, how many workouts you did this month, what you spent on lunch.
 
 There is nothing to set up about *what* you track. The bot has no fixed categories: if you start writing about reading time or water consumption, it invents a new category on the spot and keeps track from then on. It remembers stable facts about you — where you live, your weight, your occupation — so every new message is interpreted in context. It also understands ongoing activities: write `started a workout` and your follow-up messages attach to that workout until you tap the finish button.
