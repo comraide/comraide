@@ -21,6 +21,20 @@ function EventView({ event }: { event: EventEntry }) {
           </span>
         ))}
         <span className="text-slate-500">{event.event_date}</span>
+        {event.ongoing && (
+          <span className="rounded bg-emerald-900/60 px-1.5 py-0.5 text-emerald-200">
+            ongoing since {new Date(event.started_at ?? '').toLocaleTimeString()}
+          </span>
+        )}
+        {!event.ongoing && event.started_at !== null && (
+          <span className="text-slate-500">
+            {new Date(event.started_at).toLocaleTimeString()}
+            {' → '}
+            {event.finished_at !== null
+              ? new Date(event.finished_at).toLocaleTimeString()
+              : 'auto-finished'}
+          </span>
+        )}
       </div>
       {entries.length > 0 && (
         <dl className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">

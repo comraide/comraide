@@ -34,12 +34,20 @@ def root_payload(
     data: dict[str, object] | None = None,
     event_date: str | None = None,
     children: list[dict[str, object]] | None = None,
+    ongoing: bool = False,
+    started_at: str | None = None,
+    continues_ongoing: bool = False,
+    finish_label: str | None = None,
 ) -> dict[str, object]:
     return {
         "tags": tags,
         "event_date": event_date,
         "data": data or {},
         "children": children or [],
+        "ongoing": ongoing,
+        "started_at": started_at,
+        "continues_ongoing": continues_ongoing,
+        "finish_label": finish_label,
     }
 
 
@@ -47,9 +55,15 @@ def events_result(
     *roots: dict[str, object],
     language: str = "en",
     facts: list[dict[str, str]] | None = None,
+    finish_ongoing_at: str | None = None,
 ) -> ExtractionResult:
     return validate_extraction_payload(
-        {"language": language, "events": list(roots), "facts": facts or []}
+        {
+            "language": language,
+            "events": list(roots),
+            "facts": facts or [],
+            "finish_ongoing_at": finish_ongoing_at,
+        }
     )
 
 
@@ -67,9 +81,18 @@ def event_result(
 
 
 def no_event_result(
-    language: str = "en", facts: list[dict[str, str]] | None = None
+    language: str = "en",
+    facts: list[dict[str, str]] | None = None,
+    finish_ongoing_at: str | None = None,
 ) -> ExtractionResult:
-    return validate_extraction_payload({"language": language, "events": [], "facts": facts or []})
+    return validate_extraction_payload(
+        {
+            "language": language,
+            "events": [],
+            "facts": facts or [],
+            "finish_ongoing_at": finish_ongoing_at,
+        }
+    )
 
 
 class ScriptedExtractor:

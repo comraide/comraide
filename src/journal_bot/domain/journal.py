@@ -12,6 +12,11 @@ from enum import StrEnum
 _COMMAND_RE = re.compile(r"^/(\w+)")
 
 
+# Continuous events close automatically this many hours after their start,
+# even without an explicit finish. Evaluated lazily: nothing is ever rewritten.
+ONGOING_AUTO_FINISH_HOURS = 8
+
+
 class Direction(StrEnum):
     INBOUND = "inbound"
     OUTBOUND = "outbound"
@@ -49,6 +54,21 @@ class EventInput:
     event_date: date
     data: dict[str, object]
     children: list[EventChildInput]
+    ongoing: bool = False
+    started_at: datetime | None = None
+    continues_ongoing: bool = False
+    finish_label: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class OngoingEvent:
+    """The user's current open continuous activity, if any."""
+
+    id: int
+    tags: list[str]
+    started_at: datetime
+    data: dict[str, object]
+    finish_label: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,5 +128,6 @@ class CallbackObservation:
     user_id: int
     chat_id: int
     message_id: int
+    message_text: str
     data: str
     user_language_code: str | None

@@ -61,6 +61,9 @@ export interface EventEntry {
   tags: string[];
   event_date: string;
   data: Record<string, unknown>;
+  started_at: string | null;
+  finished_at: string | null;
+  ongoing: boolean;
 }
 
 export interface MessageEntry {

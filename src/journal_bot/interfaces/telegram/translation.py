@@ -64,11 +64,13 @@ def callback_from_update(
         return None
     if query.message.chat.type != ChatType.PRIVATE:
         return None
+    message_text = getattr(query.message, "text", None) or ""
     return CallbackObservation(
         query_id=query.id,
         user_id=query.from_user.id,
         chat_id=query.message.chat.id,
         message_id=query.message.message_id,
+        message_text=message_text,
         data=query.data,
         user_language_code=query.from_user.language_code,
     )

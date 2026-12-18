@@ -1,9 +1,12 @@
 """Telegram-user inspection endpoints over the reporting read-model port."""
 
 import math
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, HTTPException, Query, status
 
+from journal_bot.domain.journal import ONGOING_AUTO_FINISH_HOURS
+from journal_bot.domain.reporting import StoredEvent
 from journal_bot.interfaces.web.deps import AdminDep, StateDep
 from journal_bot.interfaces.web.schemas import (
     EventOut,
@@ -61,6 +64,15 @@ async def list_user_messages(
             user_id=user_id, page=page, per_page=MESSAGES_PER_PAGE
         )
 
+    open_cutoff = datetime.now(UTC) - timedelta(hours=ONGOING_AUTO_FINISH_HOURS)
+
+    def is_ongoing(event: StoredEvent) -> bool:
+        return bool(
+            event.started_at is not None
+            and event.finished_at is None
+            and event.started_at >= open_cutoff
+        )
+
     items = [
         MessageOut(
             telegram_message_id=entry.telegram_message_id,
@@ -75,6 +87,9 @@ async def list_user_messages(
                     tags=list(event.tags),
                     event_date=event.event_date.isoformat(),
                     data=dict(event.data),
+                    started_at=event.started_at,
+                    finished_at=event.finished_at,
+                    ongoing=is_ongoing(event),
                 )
                 for event in entry.events
             ],

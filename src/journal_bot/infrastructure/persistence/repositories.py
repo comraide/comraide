@@ -7,7 +7,7 @@ SqlUnitOfWork scopes one atomic operation.
 
 import functools
 from collections.abc import Callable, Coroutine
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import ParamSpec, TypeVar
 
@@ -23,6 +23,7 @@ from journal_bot.domain.journal import (
     InboundObservation,
     InboundUpsertResult,
     MessageStatus,
+    OngoingEvent,
     OutboundObservation,
     PendingMessage,
     RetryOutcome,
@@ -318,6 +319,24 @@ async def next_pending(session: AsyncSession) -> PendingMessage | None:
     )
 
 
+async def _open_root_id(session: AsyncSession, event_id: int | None) -> int | None:
+    """Re-verify inside the completion transaction that the open event is still open.
+
+    A finish-button callback may close it concurrently; continuations must then
+    fall back to independent roots instead of attaching to a finished parent.
+    """
+    if event_id is None:
+        return None
+    row_id = await session.scalar(
+        select(EventRow.id).where(
+            EventRow.id == event_id,
+            EventRow.started_at.is_not(None),
+            EventRow.finished_at.is_(None),
+        )
+    )
+    return int(row_id) if row_id is not None else None
+
+
 async def apply_extraction_result(
     session: AsyncSession,
     *,
@@ -325,6 +344,7 @@ async def apply_extraction_result(
     telegram_message_id: int,
     generation: int,
     events: list[EventInput],
+    ongoing_parent_id: int | None = None,
 ) -> bool:
     status = MessageStatus.READY.value if events else MessageStatus.IGNORED.value
     applied = await session.scalar(
@@ -345,7 +365,34 @@ async def apply_extraction_result(
         chat_id=chat_id,
         telegram_message_id=telegram_message_id,
     )
+    open_parent_id = await _open_root_id(session, ongoing_parent_id)
     for event_input in events:
+        if event_input.continues_ongoing and open_parent_id is not None:
+            # A continuation of the open activity becomes its child directly;
+            # the hierarchy is exactly two levels, so its own children are
+            # lifted to siblings — validation normally forbids them.
+            session.add(
+                EventRow(
+                    chat_id=chat_id,
+                    telegram_message_id=telegram_message_id,
+                    parent_id=open_parent_id,
+                    tags=event_input.tags,
+                    event_date=event_input.event_date,
+                    data=event_input.data,
+                )
+            )
+            for child_input in event_input.children:
+                session.add(
+                    EventRow(
+                        chat_id=chat_id,
+                        telegram_message_id=telegram_message_id,
+                        parent_id=open_parent_id,
+                        tags=child_input.tags,
+                        event_date=child_input.event_date,
+                        data=child_input.data,
+                    )
+                )
+            continue
         parent = EventRow(
             chat_id=chat_id,
             telegram_message_id=telegram_message_id,
@@ -353,6 +400,8 @@ async def apply_extraction_result(
             tags=event_input.tags,
             event_date=event_input.event_date,
             data=event_input.data,
+            started_at=event_input.started_at,
+            finish_label=event_input.finish_label,
         )
         session.add(parent)
         await session.flush()
@@ -609,6 +658,16 @@ async def transcript_page(
                     tags=list(event.tags),
                     event_date=event.event_date,
                     data=dict(event.data),
+                    started_at=(
+                        ensure_aware_utc(event.started_at)
+                        if event.started_at is not None
+                        else None
+                    ),
+                    finished_at=(
+                        ensure_aware_utc(event.finished_at)
+                        if event.finished_at is not None
+                        else None
+                    ),
                 )
             )
 
@@ -724,6 +783,51 @@ async def list_facts(session: AsyncSession, *, user_id: int) -> list[UserFact]:
     ]
 
 
+async def current_ongoing(
+    session: AsyncSession,
+    *,
+    user_id: int,
+    open_since: datetime,
+) -> OngoingEvent | None:
+    row = await session.scalar(
+        select(EventRow)
+        .where(
+            # Private chats are the only accepted scope, so the chat id is the user id.
+            EventRow.chat_id == user_id,
+            EventRow.parent_id.is_(None),
+            EventRow.started_at.is_not(None),
+            EventRow.finished_at.is_(None),
+            EventRow.started_at >= open_since,
+        )
+        .order_by(EventRow.started_at.desc())
+        .limit(1)
+    )
+    if row is None or row.started_at is None:
+        return None
+    return OngoingEvent(
+        id=row.id,
+        tags=list(row.tags),
+        started_at=ensure_aware_utc(row.started_at),
+        data=dict(row.data),
+        finish_label=row.finish_label or "Finish",
+    )
+
+
+async def finish_event(
+    session: AsyncSession,
+    *,
+    event_id: int,
+    finished_at: datetime,
+) -> bool:
+    applied = await session.scalar(
+        update(EventRow)
+        .where(EventRow.id == event_id, EventRow.finished_at.is_(None))
+        .values(finished_at=finished_at)
+        .returning(EventRow.id)
+    )
+    return applied is not None
+
+
 class SqlJournalRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -744,6 +848,7 @@ class SqlJournalRepository:
         telegram_message_id: int,
         generation: int,
         events: list[EventInput],
+        ongoing_parent_id: int | None = None,
     ) -> bool:
         return await apply_extraction_result(
             self._session,
@@ -751,6 +856,7 @@ class SqlJournalRepository:
             telegram_message_id=telegram_message_id,
             generation=generation,
             events=events,
+            ongoing_parent_id=ongoing_parent_id,
         )
 
     @_translates_persistence_errors
@@ -775,6 +881,14 @@ class SqlJournalRepository:
     @_translates_persistence_errors
     async def distinct_tags_since(self, *, user_id: int, since: date) -> list[str]:
         return await distinct_tags_since(self._session, user_id=user_id, since=since)
+
+    @_translates_persistence_errors
+    async def current_ongoing(self, *, user_id: int, open_since: datetime) -> OngoingEvent | None:
+        return await current_ongoing(self._session, user_id=user_id, open_since=open_since)
+
+    @_translates_persistence_errors
+    async def finish_event(self, *, event_id: int, finished_at: datetime) -> bool:
+        return await finish_event(self._session, event_id=event_id, finished_at=finished_at)
 
 
 class SqlUserRepository:

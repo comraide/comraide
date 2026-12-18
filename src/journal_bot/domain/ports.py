@@ -14,6 +14,7 @@ from journal_bot.domain.journal import (
     EventInput,
     InboundObservation,
     InboundUpsertResult,
+    OngoingEvent,
     OutboundObservation,
     PendingMessage,
 )
@@ -94,6 +95,7 @@ class JournalRepository(Protocol):
         telegram_message_id: int,
         generation: int,
         events: list[EventInput],
+        ongoing_parent_id: int | None = None,
     ) -> bool: ...
 
     async def apply_extraction_failure(
@@ -107,6 +109,14 @@ class JournalRepository(Protocol):
     async def record_outbound(self, observation: OutboundObservation) -> None: ...
 
     async def distinct_tags_since(self, *, user_id: int, since: date) -> list[str]: ...
+
+    async def current_ongoing(self, *, user_id: int, open_since: datetime) -> OngoingEvent | None:
+        """The user's open continuous root event started after the cutoff instant."""
+        ...
+
+    async def finish_event(self, *, event_id: int, finished_at: datetime) -> bool:
+        """Close an open event exactly once; False when already finished or missing."""
+        ...
 
 
 class MemoryRepository(Protocol):

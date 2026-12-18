@@ -3,6 +3,7 @@
 import json
 import logging
 from typing import cast
+from zoneinfo import ZoneInfo
 
 from openai import (
     APIConnectionError,
@@ -56,11 +57,23 @@ class OpenAIEventExtractor:
         await self._client.close()
 
     async def extract(self, extraction_input: ExtractionInput) -> ExtractionResult:
+        ongoing = extraction_input.ongoing
         user_payload = {
             "text": extraction_input.text,
             "reference_datetime": extraction_input.reference_datetime.isoformat(),
             "timezone": extraction_input.timezone,
             "known_tags": extraction_input.known_tags,
+            "ongoing_event": (
+                {
+                    "tags": ongoing.tags,
+                    "started_at": ongoing.started_at.astimezone(
+                        ZoneInfo(extraction_input.timezone)
+                    ).isoformat(),
+                    "data": ongoing.data,
+                }
+                if ongoing is not None
+                else None
+            ),
             "memory": [
                 {
                     "name": fact.name,

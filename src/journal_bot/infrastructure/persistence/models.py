@@ -131,6 +131,15 @@ class EventRow(Base):
         default=dict,
         server_default=text("'{}'::jsonb"),
     )
+    started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    finish_label: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     __table_args__ = (
         ForeignKeyConstraint(
@@ -140,7 +149,16 @@ class EventRow(Base):
         ),
         CheckConstraint("cardinality(tags) >= 1", name="events_tags_nonempty_check"),
         CheckConstraint("jsonb_typeof(data) = 'object'", name="events_data_object_check"),
+        CheckConstraint(
+            "(started_at IS NULL) = (finish_label IS NULL)",
+            name="events_ongoing_shape_check",
+        ),
         Index("events_message_idx", "chat_id", "telegram_message_id"),
         Index("events_parent_idx", "parent_id"),
         Index("events_date_idx", "event_date"),
+        Index(
+            "events_open_idx",
+            "chat_id",
+            postgresql_where=text("finished_at IS NULL AND started_at IS NOT NULL"),
+        ),
     )

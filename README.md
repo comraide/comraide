@@ -91,6 +91,10 @@ The backend follows domain-driven design as one bounded context in a hexagonal p
 
 See AGENTS.md for the enforced dependency rules.
 
+## Ongoing events
+
+Continuous activities — a workout, a trip, a work session — are tracked as ongoing events. Write `I just started a workout` and the confirmation reply carries a **Finish workout** button (the model picks the label). While the activity is open, related messages (`Squats 80kg 3x8`) are stored as child events of it, while unrelated ones stay independent — the model decides, with the open event passed as context. The event finishes when you press the button, when you write something that clearly ends it, or automatically 8 hours after it started; starting a new ongoing activity closes the previous one. Events that are clearly past, momentary or self-contained are never marked ongoing. Events record full start/finish datetimes in the `events` table, and the admin interface shows ongoing status and time ranges.
+
 ## Long-term memory
 
 Alongside events, the model extracts stable long-term facts about the user from every message — `location`, `age`, `weight`, `occupation` or any other free-form fact — stored in the `user_facts` table keyed by user and lowercase snake_case name. Every fact carries the timestamp of its last update, so time-dependent values like age remain interpretable years later. A newer message overwrites the same fact name; facts are written atomically with the interpretation, so superseded edits never corrupt memory. The user's full memory is passed to the model as context on every extraction, and the admin interface shows it in the left half of the user detail screen.

@@ -42,6 +42,8 @@ class StoredEvent:
     tags: list[str]
     event_date: date
     data: dict[str, object]
+    started_at: datetime | None
+    finished_at: datetime | None
 
 
 @dataclass(frozen=True, slots=True)

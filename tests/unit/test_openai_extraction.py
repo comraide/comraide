@@ -48,6 +48,10 @@ def valid_event_payload(**overrides: object) -> dict[str, object]:
         "event_date": None,
         "data": {"distance_km": 5},
         "children": [],
+        "ongoing": False,
+        "started_at": None,
+        "continues_ongoing": False,
+        "finish_label": None,
     }
     event.update(overrides)
     return event
@@ -56,7 +60,12 @@ def valid_event_payload(**overrides: object) -> dict[str, object]:
 @pytest.mark.asyncio
 async def test_mocked_valid_response_validates_pipeline(monkeypatch: pytest.MonkeyPatch) -> None:
     extractor = make_extractor()
-    payload = {"language": "en", "events": [valid_event_payload()], "facts": []}
+    payload = {
+        "language": "en",
+        "events": [valid_event_payload()],
+        "facts": [],
+        "finish_ongoing_at": None,
+    }
     captured: dict[str, object] = {}
 
     async def fake_create(**kwargs: object) -> object:
@@ -75,6 +84,7 @@ async def test_mocked_valid_response_validates_pipeline(monkeypatch: pytest.Monk
         "reference_datetime": "2026-01-01T10:00:00+00:00",
         "timezone": "UTC",
         "known_tags": ["running", "food"],
+        "ongoing_event": None,
         "memory": [],
     }
     assert str(messages[0]["content"]).startswith("You extract personal journal events")
@@ -87,7 +97,7 @@ async def test_memory_facts_are_rendered_into_the_model_input(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     extractor = make_extractor()
-    payload = {"language": "en", "events": [], "facts": []}
+    payload = {"language": "en", "events": [], "facts": [], "finish_ongoing_at": None}
     captured: dict[str, object] = {}
 
     async def fake_create(**kwargs: object) -> object:
@@ -117,7 +127,7 @@ async def test_russian_locale_selects_russian_extraction_prompt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     extractor = make_extractor()
-    payload = {"language": "en", "events": [], "facts": []}
+    payload = {"language": "en", "events": [], "facts": [], "finish_ongoing_at": None}
     captured: dict[str, object] = {}
 
     async def fake_create(**kwargs: object) -> object:
@@ -140,7 +150,14 @@ async def test_invalid_model_output_is_rejected_without_fallback(
 
     async def fake_create(**kwargs: object) -> object:
         return completion_with_content(
-            json.dumps({"language": "en", "events": [{"tags": ["BAD TAG"]}], "facts": []})
+            json.dumps(
+                {
+                    "language": "en",
+                    "events": [{"tags": ["BAD TAG"]}],
+                    "facts": [],
+                    "finish_ongoing_at": None,
+                }
+            )
         )
 
     monkeypatch.setattr(extractor._client.chat.completions, "create", fake_create)
@@ -216,7 +233,9 @@ async def test_json_object_mode_when_structured_output_disabled(
 
     async def fake_create(**kwargs: object) -> object:
         captured.update(kwargs)
-        return completion_with_content(json.dumps({"language": "en", "events": [], "facts": []}))
+        return completion_with_content(
+            json.dumps({"language": "en", "events": [], "facts": [], "finish_ongoing_at": None})
+        )
 
     monkeypatch.setattr(extractor._client.chat.completions, "create", fake_create)
     await extractor.extract(extraction_input())
@@ -230,7 +249,12 @@ async def test_llm_request_and_response_are_logged_at_debug(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     extractor = make_extractor()
-    payload = {"language": "en", "events": [valid_event_payload()], "facts": []}
+    payload = {
+        "language": "en",
+        "events": [valid_event_payload()],
+        "facts": [],
+        "finish_ongoing_at": None,
+    }
 
     async def fake_create(**kwargs: object) -> object:
         return completion_with_content(json.dumps(payload))

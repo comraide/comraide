@@ -4,8 +4,9 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from journal_bot.domain.journal import OngoingEvent
 from journal_bot.domain.memory import UserFact
 
 MAX_ROOT_EVENTS = 5
@@ -132,8 +133,46 @@ class ExtractedChild(StrictSchema):
         return validate_data_object(value)
 
 
+def _validate_naive_local_datetime(value: datetime | None) -> datetime | None:
+    if value is not None and value.tzinfo is not None:
+        msg = "datetimes must be naive local wall time without a timezone offset"
+        raise ValueError(msg)
+    return value
+
+
 class ExtractedEvent(ExtractedChild):
     children: Annotated[list[ExtractedChild], Field(max_length=MAX_CHILD_EVENTS)] = []
+    ongoing: bool
+    started_at: datetime | None
+    continues_ongoing: bool
+    finish_label: str | None
+
+    @field_validator("started_at")
+    @classmethod
+    def check_started_at(cls, value: datetime | None) -> datetime | None:
+        return _validate_naive_local_datetime(value)
+
+    @field_validator("finish_label")
+    @classmethod
+    def check_finish_label(cls, value: str | None) -> str | None:
+        if value is not None and (not value.strip() or len(value) > 64):
+            msg = "finish labels must be non-empty short strings"
+            raise ValueError(msg)
+        return value
+
+    @model_validator(mode="after")
+    def check_ongoing_shape(self) -> ExtractedEvent:
+        if self.ongoing:
+            if self.started_at is None or self.finish_label is None:
+                msg = "ongoing events require started_at and finish_label"
+                raise ValueError(msg)
+        elif self.started_at is not None or self.finish_label is not None:
+            msg = "started_at and finish_label are only valid for ongoing events"
+            raise ValueError(msg)
+        if self.continues_ongoing and self.children:
+            msg = "continuations of the ongoing event cannot have children of their own"
+            raise ValueError(msg)
+        return self
 
 
 class ExtractedFact(StrictSchema):
@@ -165,6 +204,12 @@ class ExtractionResult(StrictSchema):
     language: str
     events: Annotated[list[ExtractedEvent], Field(max_length=MAX_ROOT_EVENTS)]
     facts: Annotated[list[ExtractedFact], Field(max_length=MAX_FACTS_PER_MESSAGE)]
+    finish_ongoing_at: datetime | None
+
+    @field_validator("finish_ongoing_at")
+    @classmethod
+    def validate_finish_ongoing_at(cls, value: datetime | None) -> datetime | None:
+        return _validate_naive_local_datetime(value)
 
     @field_validator("language")
     @classmethod
@@ -189,7 +234,7 @@ def validate_extraction_payload(payload: object) -> ExtractionResult:
 EXTRACTION_JSON_SCHEMA: dict[str, object] = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["language", "events", "facts"],
+    "required": ["language", "events", "facts", "finish_ongoing_at"],
     "properties": {
         "language": {"type": "string", "maxLength": 12},
         "events": {
@@ -202,6 +247,7 @@ EXTRACTION_JSON_SCHEMA: dict[str, object] = {
             "maxItems": MAX_FACTS_PER_MESSAGE,
             "items": {"$ref": "#/$defs/fact"},
         },
+        "finish_ongoing_at": {"type": ["string", "null"]},
     },
     "$defs": {
         "fact": {
@@ -216,7 +262,16 @@ EXTRACTION_JSON_SCHEMA: dict[str, object] = {
         "root_event": {
             "type": "object",
             "additionalProperties": False,
-            "required": ["tags", "event_date", "data", "children"],
+            "required": [
+                "tags",
+                "event_date",
+                "data",
+                "children",
+                "ongoing",
+                "started_at",
+                "continues_ongoing",
+                "finish_label",
+            ],
             "properties": {
                 "tags": {
                     "type": "array",
@@ -231,6 +286,10 @@ EXTRACTION_JSON_SCHEMA: dict[str, object] = {
                     "maxItems": MAX_CHILD_EVENTS,
                     "items": {"$ref": "#/$defs/child_event"},
                 },
+                "ongoing": {"type": "boolean"},
+                "started_at": {"type": ["string", "null"]},
+                "continues_ongoing": {"type": "boolean"},
+                "finish_label": {"type": ["string", "null"], "maxLength": 64},
             },
         },
         "child_event": {
@@ -262,6 +321,7 @@ class ExtractionInput:
     known_tags: list[str]
     locale: str
     memory: list[UserFact] = field(default_factory=list)
+    ongoing: OngoingEvent | None = None
 
 
 class ExtractionError(Exception):

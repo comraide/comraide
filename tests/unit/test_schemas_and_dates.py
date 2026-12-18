@@ -17,6 +17,10 @@ def valid_root(**overrides: object) -> dict[str, object]:
         "event_date": None,
         "data": {},
         "children": [],
+        "ongoing": False,
+        "started_at": None,
+        "continues_ongoing": False,
+        "finish_label": None,
     }
     root.update(overrides)
     return root
@@ -46,6 +50,7 @@ def test_hierarchical_workout_tree_validates() -> None:
                 )
             ],
             "facts": [],
+            "finish_ongoing_at": None,
         }
     )
     assert len(result.events) == 1
@@ -62,6 +67,7 @@ def test_fact_names_must_be_lowercase_snake_case() -> None:
                     "language": "en",
                     "events": [],
                     "facts": [{"name": name, "value": "Mexico"}],
+                    "finish_ongoing_at": None,
                 }
             )
     result = validate_extraction_payload(
@@ -69,6 +75,7 @@ def test_fact_names_must_be_lowercase_snake_case() -> None:
             "language": "en",
             "events": [],
             "facts": [{"name": "home_location", "value": "Mexico"}],
+            "finish_ongoing_at": None,
         }
     )
     assert result.facts[0].name == "home_location"
@@ -88,13 +95,19 @@ def test_fact_values_are_bounded_and_non_empty() -> None:
 def test_facts_are_bounded_per_message() -> None:
     facts = [{"name": f"fact_{index}", "value": "x"} for index in range(11)]
     with pytest.raises(ExtractionValidationError):
-        validate_extraction_payload({"language": "en", "events": [], "facts": facts})
-    result = validate_extraction_payload({"language": "en", "events": [], "facts": facts[:10]})
+        validate_extraction_payload(
+            {"language": "en", "events": [], "facts": facts, "finish_ongoing_at": None}
+        )
+    result = validate_extraction_payload(
+        {"language": "en", "events": [], "facts": facts[:10], "finish_ongoing_at": None}
+    )
     assert len(result.facts) == 10
 
 
 def test_empty_events_is_the_no_event_variant() -> None:
-    result = validate_extraction_payload({"language": "en", "events": [], "facts": []})
+    result = validate_extraction_payload(
+        {"language": "en", "events": [], "facts": [], "finish_ongoing_at": None}
+    )
     assert result.events == []
 
 
@@ -104,6 +117,7 @@ def test_multiple_root_events_validate() -> None:
             "language": "en",
             "events": [valid_root(), valid_root(tags=["food"], data={"calories_kcal": 0})],
             "facts": [],
+            "finish_ongoing_at": None,
         }
     )
     assert len(result.events) == 2
@@ -125,7 +139,12 @@ def test_multiple_root_events_validate() -> None:
 def test_invalid_tags_are_rejected(tags: list[str]) -> None:
     with pytest.raises(ExtractionValidationError):
         validate_extraction_payload(
-            {"language": "en", "events": [valid_root(tags=tags)], "facts": []}
+            {
+                "language": "en",
+                "events": [valid_root(tags=tags)],
+                "facts": [],
+                "finish_ongoing_at": None,
+            }
         )
 
 
@@ -143,14 +162,24 @@ def test_too_many_tags_rejected() -> None:
 
 def test_duplicate_tags_are_deduplicated() -> None:
     result = validate_extraction_payload(
-        {"language": "en", "events": [valid_root(tags=["run", "run", "run"])], "facts": []}
+        {
+            "language": "en",
+            "events": [valid_root(tags=["run", "run", "run"])],
+            "facts": [],
+            "finish_ongoing_at": None,
+        }
     )
     assert result.events[0].tags == ["run"]
 
 
 def test_unicode_tags_are_accepted() -> None:
     result = validate_extraction_payload(
-        {"language": "en", "events": [valid_root(tags=["прогулка", "чтение"])], "facts": []}
+        {
+            "language": "en",
+            "events": [valid_root(tags=["прогулка", "чтение"])],
+            "facts": [],
+            "finish_ongoing_at": None,
+        }
     )
     assert result.events[0].tags == ["прогулка", "чтение"]
 
@@ -169,13 +198,23 @@ def test_unicode_tags_are_accepted() -> None:
 def test_invalid_data_objects_are_rejected(data: dict[str, object]) -> None:
     with pytest.raises(ExtractionValidationError):
         validate_extraction_payload(
-            {"language": "en", "events": [valid_root(data=data)], "facts": []}
+            {
+                "language": "en",
+                "events": [valid_root(data=data)],
+                "facts": [],
+                "finish_ongoing_at": None,
+            }
         )
 
 
 def test_negative_numbers_are_allowed_for_temperature_like_values() -> None:
     result = validate_extraction_payload(
-        {"language": "en", "events": [valid_root(data={"temperature_c": -5})], "facts": []}
+        {
+            "language": "en",
+            "events": [valid_root(data={"temperature_c": -5})],
+            "facts": [],
+            "finish_ongoing_at": None,
+        }
     )
     assert result.events[0].data["temperature_c"] == -5
 
@@ -205,14 +244,24 @@ def test_children_count_is_bounded() -> None:
     children = [{"tags": ["a"], "event_date": None, "data": {}}] * (MAX_CHILD_EVENTS + 1)
     with pytest.raises(ExtractionValidationError):
         validate_extraction_payload(
-            {"language": "en", "events": [valid_root(children=children)], "facts": []}
+            {
+                "language": "en",
+                "events": [valid_root(children=children)],
+                "facts": [],
+                "finish_ongoing_at": None,
+            }
         )
 
 
 def test_unknown_keys_are_rejected() -> None:
     with pytest.raises(ExtractionValidationError):
         validate_extraction_payload(
-            {"language": "en", "events": [valid_root(extra=1)], "facts": []}
+            {
+                "language": "en",
+                "events": [valid_root(extra=1)],
+                "facts": [],
+                "finish_ongoing_at": None,
+            }
         )
     with pytest.raises(ExtractionValidationError):
         validate_extraction_payload({"language": "en", "events": [], "extra": 1})
@@ -221,11 +270,21 @@ def test_unknown_keys_are_rejected() -> None:
 def test_invalid_date_strings_are_rejected() -> None:
     with pytest.raises(ExtractionValidationError):
         validate_extraction_payload(
-            {"language": "en", "events": [valid_root(event_date="not-a-date")], "facts": []}
+            {
+                "language": "en",
+                "events": [valid_root(event_date="not-a-date")],
+                "facts": [],
+                "finish_ongoing_at": None,
+            }
         )
     with pytest.raises(ExtractionValidationError):
         validate_extraction_payload(
-            {"language": "en", "events": [valid_root(event_date="2026-13-40")], "facts": []}
+            {
+                "language": "en",
+                "events": [valid_root(event_date="2026-13-40")],
+                "facts": [],
+                "finish_ongoing_at": None,
+            }
         )
 
 
@@ -249,3 +308,89 @@ def test_months_before_handles_year_and_month_length_edges() -> None:
     assert months_before(date(2026, 1, 15), 3) == date(2025, 10, 15)
     assert months_before(date(2026, 5, 31), 3) == date(2026, 2, 28)
     assert months_before(date(2026, 1, 1), 1) == date(2025, 12, 1)
+
+
+def ongoing_event_payload(**overrides: object) -> dict[str, object]:
+    event: dict[str, object] = {
+        "tags": ["workout"],
+        "event_date": None,
+        "data": {},
+        "children": [],
+        "ongoing": True,
+        "started_at": "2026-01-01T10:00:00",
+        "continues_ongoing": False,
+        "finish_label": "Finish workout",
+    }
+    event.update(overrides)
+    return event
+
+
+def payload_with(event: dict[str, object]) -> dict[str, object]:
+    return {"language": "en", "events": [event], "facts": [], "finish_ongoing_at": None}
+
+
+def test_ongoing_event_requires_start_and_label() -> None:
+    result = validate_extraction_payload(payload_with(ongoing_event_payload()))
+    assert result.events[0].ongoing is True
+    assert result.events[0].started_at == datetime(2026, 1, 1, 10, 0)
+    for broken in (
+        ongoing_event_payload(started_at=None),
+        ongoing_event_payload(finish_label=None),
+        ongoing_event_payload(finish_label=""),
+    ):
+        with pytest.raises(ExtractionValidationError):
+            validate_extraction_payload(payload_with(broken))
+
+
+def test_non_ongoing_event_forbids_start_and_label() -> None:
+    for broken in (
+        ongoing_event_payload(ongoing=False),
+        ongoing_event_payload(ongoing=False, started_at=None),
+        ongoing_event_payload(ongoing=False, finish_label=None, started_at="2026-01-01T10:00:00"),
+    ):
+        with pytest.raises(ExtractionValidationError):
+            validate_extraction_payload(payload_with(broken))
+
+
+def test_continuation_cannot_have_children() -> None:
+    broken = ongoing_event_payload(
+        ongoing=False,
+        started_at=None,
+        finish_label=None,
+        continues_ongoing=True,
+        children=[{"tags": ["x"], "event_date": None, "data": {}}],
+    )
+    with pytest.raises(ExtractionValidationError):
+        validate_extraction_payload(payload_with(broken))
+    valid = ongoing_event_payload(
+        ongoing=False,
+        started_at=None,
+        finish_label=None,
+        continues_ongoing=True,
+    )
+    result = validate_extraction_payload(payload_with(valid))
+    assert result.events[0].continues_ongoing is True
+
+
+def test_datetimes_must_be_naive_local_wall_time() -> None:
+    broken = ongoing_event_payload(started_at="2026-01-01T10:00:00+03:00")
+    with pytest.raises(ExtractionValidationError):
+        validate_extraction_payload(payload_with(broken))
+    with pytest.raises(ExtractionValidationError):
+        validate_extraction_payload(
+            {
+                "language": "en",
+                "events": [],
+                "facts": [],
+                "finish_ongoing_at": "2026-01-01T11:00:00+03:00",
+            }
+        )
+    result = validate_extraction_payload(
+        {
+            "language": "en",
+            "events": [],
+            "facts": [],
+            "finish_ongoing_at": "2026-01-01T11:00:00",
+        }
+    )
+    assert result.finish_ongoing_at == datetime(2026, 1, 1, 11, 0)

@@ -3,7 +3,8 @@
 import asyncio
 import logging
 from collections.abc import Callable
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from journal_bot.application.rendering import (
     confirmation_text,
@@ -18,7 +19,13 @@ from journal_bot.domain.extraction import (
     ExtractionError,
     ExtractionInput,
 )
-from journal_bot.domain.journal import EventChildInput, EventInput, PendingMessage
+from journal_bot.domain.journal import (
+    ONGOING_AUTO_FINISH_HOURS,
+    EventChildInput,
+    EventInput,
+    OngoingEvent,
+    PendingMessage,
+)
 from journal_bot.domain.language import detected_fill_allowed, reply_locale
 from journal_bot.domain.memory import FactInput
 from journal_bot.domain.ports import EventExtractor, UnitOfWork
@@ -38,14 +45,38 @@ def _child_input(child: ExtractedChild, fallback_date: date) -> EventChildInput:
     )
 
 
-def _event_input(event: ExtractedEvent, fallback_date: date) -> EventInput:
+def _resolve_instant(naive: datetime, timezone: str) -> datetime:
+    """Interpret a model-resolved naive wall-clock time in the user's timezone."""
+    return naive.replace(tzinfo=ZoneInfo(timezone)).astimezone(UTC)
+
+
+def _event_input(
+    event: ExtractedEvent,
+    fallback_date: date,
+    timezone: str,
+) -> EventInput:
     parent_date = event.event_date or fallback_date
+    started_at = None
+    if event.started_at is not None:
+        started_at = _resolve_instant(event.started_at, timezone)
     return EventInput(
         tags=list(event.tags),
         event_date=parent_date,
         data=dict(event.data),
         children=[_child_input(child, parent_date) for child in event.children],
+        ongoing=event.ongoing,
+        started_at=started_at,
+        continues_ongoing=event.continues_ongoing,
+        finish_label=event.finish_label,
     )
+
+
+def _finish_keyboard(
+    ongoing: OngoingEvent | None,
+) -> tuple[tuple[tuple[str, str], ...], ...] | None:
+    if ongoing is None:
+        return None
+    return (((ongoing.finish_label, f"event:finish:{ongoing.id}"),),)
 
 
 class PendingProcessor:
@@ -75,12 +106,20 @@ class PendingProcessor:
     async def process_message(self, pending: PendingMessage) -> None:
         reference_datetime = local_reference_datetime(pending.sent_at, pending.timezone)
         reference_date = reference_datetime.date()
+        # Openness is evaluated against the message's own reference instant, not
+        # wall-clock processing time: a backlog item asks "was the activity open
+        # when the user wrote this?", and tests stay deterministic.
+        open_since = reference_datetime - timedelta(hours=ONGOING_AUTO_FINISH_HOURS)
         async with self._uow_factory() as uow:
             known_tags = await uow.journal.distinct_tags_since(
                 user_id=pending.user_id,
                 since=months_before(reference_date, TAG_SUGGESTION_MONTHS),
             )
             memory = await uow.memory.list_facts(user_id=pending.user_id)
+            ongoing = await uow.journal.current_ongoing(
+                user_id=pending.user_id,
+                open_since=open_since,
+            )
         extraction_input = ExtractionInput(
             text=pending.body,
             reference_datetime=reference_datetime,
@@ -88,6 +127,7 @@ class PendingProcessor:
             known_tags=known_tags[:TAG_SUGGESTION_LIMIT],
             locale=pending.locale,
             memory=memory,
+            ongoing=ongoing,
         )
         result = None
         failure: ExtractionError | None = None
@@ -123,7 +163,7 @@ class PendingProcessor:
             )
             return
 
-        events = [_event_input(event, reference_date) for event in result.events]
+        events = [_event_input(event, reference_date, pending.timezone) for event in result.events]
         # Facts with duplicate names in one message: the later occurrence wins,
         # matching the sequential upsert ordering across messages.
         facts = list(
@@ -131,16 +171,38 @@ class PendingProcessor:
                 fact.name: FactInput(name=fact.name, value=fact.value) for fact in result.facts
             }.values()
         )
+        finish_instant = None
+        if result.finish_ongoing_at is not None:
+            finish_instant = _resolve_instant(result.finish_ongoing_at, pending.timezone)
         async with self._uow_factory() as uow:
+            open_parent_id = None
+            if ongoing is not None and any(event.continues_ongoing for event in events):
+                open_parent_id = ongoing.id
             applied = await uow.journal.apply_extraction_result(
                 chat_id=pending.chat_id,
                 telegram_message_id=pending.telegram_message_id,
                 generation=pending.generation,
                 events=events,
+                ongoing_parent_id=open_parent_id,
             )
             if not applied:
                 await uow.rollback()
                 return
+            if ongoing is not None:
+                # One ongoing event at a time: an explicit finish resolves at the
+                # model-resolved instant; a new ongoing activity closes the old one
+                # at the new one's start. Both writes are conditional and idempotent.
+                if finish_instant is not None:
+                    await uow.journal.finish_event(
+                        event_id=ongoing.id,
+                        finished_at=finish_instant,
+                    )
+                new_ongoing = next((event for event in events if event.ongoing), None)
+                if new_ongoing is not None and new_ongoing.started_at is not None:
+                    await uow.journal.finish_event(
+                        event_id=ongoing.id,
+                        finished_at=new_ongoing.started_at,
+                    )
             if facts:
                 # Inside the conditional completion transaction: stale completions
                 # must never write memory.
@@ -159,8 +221,17 @@ class PendingProcessor:
             text = no_event_text(locale)
         else:
             text = confirmation_text(events, pending.generation, locale=locale)
+        # The finish button rides on every confirmation while an activity is open,
+        # so the user never has to scroll back to the opening message.
+        open_since = reference_datetime - timedelta(hours=ONGOING_AUTO_FINISH_HOURS)
+        async with self._uow_factory() as uow:
+            still_open = await uow.journal.current_ongoing(
+                user_id=pending.user_id,
+                open_since=open_since,
+            )
         await self._replies.send_and_record(
             chat_id=pending.chat_id,
             user_id=pending.user_id,
             text=text,
+            keyboard=_finish_keyboard(still_open),
         )

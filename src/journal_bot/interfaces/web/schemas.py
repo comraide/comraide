@@ -63,6 +63,9 @@ class EventOut(BaseModel):
     tags: list[str]
     event_date: str
     data: dict[str, object]
+    started_at: datetime | None
+    finished_at: datetime | None
+    ongoing: bool
 
 
 class MessageOut(BaseModel):
