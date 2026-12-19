@@ -46,6 +46,9 @@ export interface Admin {
 export interface TelegramUser {
   telegram_user_id: number;
   language_code: string | null;
+  username: string | null;
+  first_name: string | null;
+  last_name: string | null;
   message_count: number;
 }
 
@@ -103,6 +106,8 @@ export const api = {
   resetPassword: (id: number, password: string) =>
     request<void>(`/api/admins/${id}/password`, { method: 'POST', body: { password } }),
   listTelegramUsers: () => request<TelegramUser[]>('/api/telegram-users'),
+  getTelegramUser: (userId: number) =>
+    request<TelegramUser>(`/api/telegram-users/${userId}`),
   listUserFacts: (userId: number) =>
     request<UserFact[]>(`/api/telegram-users/${userId}/facts`),
   listUserReminders: (userId: number) =>

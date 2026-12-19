@@ -13,6 +13,14 @@ function jsonResponse(payload: unknown, status = 200): Response {
 }
 
 const adminPayload = { id: 1, email: 'admin@example.com', created_at: '2026-01-01T00:00:00Z' };
+const userPayload = {
+  telegram_user_id: 42,
+  language_code: 'en',
+  username: 'runner',
+  first_name: 'Ran',
+  last_name: 'Ner',
+  message_count: 45,
+};
 
 beforeEach(() => {
   vi.restoreAllMocks();
@@ -119,6 +127,9 @@ describe('UserDetailPage', () => {
       if (url === '/api/telegram-users/42/reminders') {
         return Promise.resolve(jsonResponse(remindersPayload));
       }
+      if (url === '/api/telegram-users/42') {
+        return Promise.resolve(jsonResponse(userPayload));
+      }
       return Promise.resolve(jsonResponse(pagePayload));
     });
 
@@ -140,6 +151,11 @@ describe('UserDetailPage', () => {
     expect(memoryPanel).toHaveTextContent('Mexico');
     expect(memoryPanel).toHaveTextContent('age');
     expect(memoryPanel).toHaveTextContent('35');
+
+    // the identity panel shows the stored name and username
+    const identityPanel = await screen.findByLabelText('identity');
+    expect(identityPanel).toHaveTextContent('Ran Ner');
+    expect(identityPanel).toHaveTextContent('@runner');
 
     // the reminders panel lists active reminders with their recurrence shape
     const remindersPanel = await screen.findByLabelText('reminders');
@@ -200,6 +216,9 @@ describe('UserDetailPage', () => {
       }
       if (url === '/api/telegram-users/42/reminders') {
         return Promise.resolve(jsonResponse([]));
+      }
+      if (url === '/api/telegram-users/42') {
+        return Promise.resolve(jsonResponse(userPayload));
       }
       return Promise.resolve(jsonResponse(pagePayload));
     });
@@ -265,6 +284,9 @@ describe('UserDetailPage', () => {
       }
       if (url === '/api/telegram-users/42/reminders') {
         return Promise.resolve(jsonResponse([]));
+      }
+      if (url === '/api/telegram-users/42') {
+        return Promise.resolve(jsonResponse(userPayload));
       }
       return Promise.resolve(jsonResponse(pagePayload));
     });

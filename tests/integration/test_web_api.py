@@ -58,9 +58,20 @@ async def seed_user_with_messages(
     user_id: int = 42,
     message_count: int = 0,
     with_events: bool = False,
+    username: str | None = None,
+    first_name: str | None = None,
+    last_name: str | None = None,
 ) -> None:
     async with session_factory() as session:
-        session.add(UserRow(telegram_user_id=user_id, language_code="en"))
+        session.add(
+            UserRow(
+                telegram_user_id=user_id,
+                language_code="en",
+                username=username,
+                first_name=first_name,
+                last_name=last_name,
+            )
+        )
         await session.flush()
         sent = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
         for index in range(1, message_count + 1):
@@ -199,7 +210,14 @@ async def test_admin_endpoints_reject_unauthenticated(client, session_factory) -
 
 async def test_telegram_users_list_with_message_counts(client, session_factory) -> None:
     await seed_admin(session_factory)
-    await seed_user_with_messages(session_factory, user_id=42, message_count=3)
+    await seed_user_with_messages(
+        session_factory,
+        user_id=42,
+        message_count=3,
+        username="runner",
+        first_name="Ran",
+        last_name="Ner",
+    )
     await seed_user_with_messages(session_factory, user_id=43, message_count=0)
     login(client)
 
@@ -212,6 +230,43 @@ async def test_telegram_users_list_with_message_counts(client, session_factory) 
     assert first["message_count"] == 3
     assert second["message_count"] == 0
     assert first["language_code"] == "en"
+    assert (first["username"], first["first_name"], first["last_name"]) == (
+        "runner",
+        "Ran",
+        "Ner",
+    )
+    assert (second["username"], second["first_name"], second["last_name"]) == (None, None, None)
+
+
+async def test_telegram_user_detail_endpoint(client, session_factory) -> None:
+    await seed_admin(session_factory)
+    await seed_user_with_messages(
+        session_factory,
+        user_id=42,
+        message_count=3,
+        username="runner",
+        first_name="Ran",
+        last_name=None,
+    )
+    login(client)
+
+    response = client.get("/api/telegram-users/42")
+    assert response.status_code == 200
+    detail = response.json()
+    assert detail["telegram_user_id"] == 42
+    assert detail["message_count"] == 3
+    assert (detail["username"], detail["first_name"], detail["last_name"]) == (
+        "runner",
+        "Ran",
+        None,
+    )
+
+    unknown = client.get("/api/telegram-users/999")
+    assert unknown.status_code == 404
+
+    client.post("/api/auth/logout")
+    unauthenticated = client.get("/api/telegram-users/42")
+    assert unauthenticated.status_code == 401
 
 
 async def test_user_messages_paginated_in_historical_order(client, session_factory) -> None:

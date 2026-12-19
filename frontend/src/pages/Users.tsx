@@ -3,6 +3,10 @@ import { Link } from 'react-router-dom';
 import { api } from '../api';
 import type { TelegramUser } from '../api';
 
+function displayName(user: TelegramUser): string {
+  return [user.first_name, user.last_name].filter((part) => part !== null).join(' ');
+}
+
 export function UsersPage() {
   const [users, setUsers] = useState<TelegramUser[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -34,6 +38,8 @@ export function UsersPage() {
         <thead>
           <tr className="border-b border-slate-800 text-slate-400">
             <th className="py-2 pr-4 font-medium">User ID</th>
+            <th className="py-2 pr-4 font-medium">Name</th>
+            <th className="py-2 pr-4 font-medium">Username</th>
             <th className="py-2 pr-4 font-medium">Language</th>
             <th className="py-2 font-medium">Messages</th>
           </tr>
@@ -48,6 +54,10 @@ export function UsersPage() {
                 >
                   {user.telegram_user_id}
                 </Link>
+              </td>
+              <td className="py-2 pr-4 text-slate-300">{displayName(user) || '—'}</td>
+              <td className="py-2 pr-4 text-slate-400">
+                {user.username !== null ? `@${user.username}` : '—'}
               </td>
               <td className="py-2 pr-4 text-slate-400">{user.language_code ?? '—'}</td>
               <td className="py-2 text-slate-400">{user.message_count}</td>

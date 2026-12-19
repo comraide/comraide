@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
-import type { EventEntry, MessagePage, UserFact, UserReminder } from '../api';
+import type { EventEntry, MessagePage, TelegramUser, UserFact, UserReminder } from '../api';
 
 function EventView({ event }: { event: EventEntry }) {
   const entries = Object.entries(event.data);
@@ -135,6 +135,33 @@ function MessageItem({
   );
 }
 
+function IdentityPanel({ user }: { user: TelegramUser | null }) {
+  const name =
+    user !== null
+      ? [user.first_name, user.last_name].filter((part) => part !== null).join(' ')
+      : '';
+  return (
+    <section
+      aria-label="identity"
+      className="rounded border border-slate-800 bg-slate-900 px-4 py-3"
+    >
+      <h2 className="text-sm font-semibold text-slate-200">Identity</h2>
+      {user === null ? (
+        <p className="mt-2 text-sm text-slate-500">Loading…</p>
+      ) : (
+        <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+          <dt className="text-slate-500">Name</dt>
+          <dd className="text-slate-100">{name !== '' ? name : '—'}</dd>
+          <dt className="text-slate-500">Username</dt>
+          <dd className="text-slate-100">
+            {user.username !== null ? `@${user.username}` : '—'}
+          </dd>
+        </dl>
+      )}
+    </section>
+  );
+}
+
 function RemindersPanel({ reminders }: { reminders: UserReminder[] | null }) {
   return (
     <section
@@ -222,6 +249,7 @@ export function UserDetailPage() {
   const [data, setData] = useState<MessagePage | null>(null);
   const [facts, setFacts] = useState<UserFact[] | null>(null);
   const [reminders, setReminders] = useState<UserReminder[] | null>(null);
+  const [user, setUser] = useState<TelegramUser | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -235,6 +263,11 @@ export function UserDetailPage() {
       .listUserReminders(userId)
       .then(setReminders)
       .catch(() => setReminders([]));
+    setUser(null);
+    api
+      .getTelegramUser(userId)
+      .then(setUser)
+      .catch(() => setError('failed to load user'));
   }, [userId]);
 
   useEffect(() => {
@@ -274,8 +307,9 @@ export function UserDetailPage() {
       </div>
       <div className="flex flex-col gap-6 lg:flex-row">
         <div className="lg:w-1/2 lg:shrink-0 space-y-6">
-          <RemindersPanel reminders={reminders} />
+          <IdentityPanel user={user} />
           <MemoryPanel facts={facts} />
+          <RemindersPanel reminders={reminders} />
         </div>
         <div className="lg:w-1/2">
           {data.items.length === 0 ? (

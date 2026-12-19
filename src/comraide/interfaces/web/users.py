@@ -31,10 +31,32 @@ async def list_telegram_users(admin: AdminDep, state: StateDep) -> list[Telegram
         TelegramUserOut(
             telegram_user_id=row.telegram_user_id,
             language_code=row.language_code,
+            username=row.username,
+            first_name=row.first_name,
+            last_name=row.last_name,
             message_count=row.message_count,
         )
         for row in summaries
     ]
+
+
+@router.get("/{user_id}")
+async def get_telegram_user(user_id: int, admin: AdminDep, state: StateDep) -> TelegramUserOut:
+    async with state.uow_factory() as uow:
+        row = await uow.reporting.user_summary(user_id=user_id)
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="telegram user not found",
+        )
+    return TelegramUserOut(
+        telegram_user_id=row.telegram_user_id,
+        language_code=row.language_code,
+        username=row.username,
+        first_name=row.first_name,
+        last_name=row.last_name,
+        message_count=row.message_count,
+    )
 
 
 @router.get("/{user_id}/facts")

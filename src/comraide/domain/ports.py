@@ -199,6 +199,8 @@ class ReportingRepository(Protocol):
 
     async def list_users_with_counts(self) -> list[TelegramUserSummary]: ...
 
+    async def user_summary(self, *, user_id: int) -> TelegramUserSummary | None: ...
+
     async def transcript_page(
         self,
         *,

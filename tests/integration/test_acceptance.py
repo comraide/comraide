@@ -584,6 +584,9 @@ async def test_a11_restart_recovery_processes_interrupted_pending_row(
                 timezone=TEST_TIMEZONE,
                 language_code="en",
                 reply_to_message_id=None,
+                username="runner",
+                first_name="Ran",
+                last_name=None,
             ),
         )
         await session.commit()
@@ -764,6 +767,52 @@ async def test_a13_non_empty_allowlist_accepts_listed_users_and_ignores_unlisted
     users = await fetch_users(session_factory)
     assert [user.telegram_user_id for user in users] == [43]
     assert len(extractor.calls) == 1
+
+
+async def test_user_identity_is_stored_and_refreshed_from_latest_observation(
+    application, session_factory, extractor
+) -> None:
+    extractor.when("Ran", event_result(["running"], {"distance_km": 5}))
+    at = utc_datetime(2026, 1, 1)
+    await dispatch_update(
+        application,
+        make_update(
+            update_id=1,
+            message_id=1,
+            text="Ran 5 km",
+            sent_at=at,
+            username="runner",
+            first_name="Ran",
+            last_name="Ner",
+        ),
+    )
+    users = await fetch_users(session_factory)
+    assert (users[0].username, users[0].first_name, users[0].last_name) == (
+        "runner",
+        "Ran",
+        "Ner",
+    )
+
+    # Identity mirrors the latest observation unconditionally, including
+    # removal: a dropped username overwrites back to NULL.
+    await dispatch_update(
+        application,
+        make_update(
+            update_id=2,
+            message_id=2,
+            text="Ran 5 km",
+            sent_at=at,
+            username=None,
+            first_name="Renamed",
+            last_name=None,
+        ),
+    )
+    users = await fetch_users(session_factory)
+    assert (users[0].username, users[0].first_name, users[0].last_name) == (
+        None,
+        "Renamed",
+        None,
+    )
 
 
 async def test_a14_automatic_language_sources_only_fill_an_empty_preference(
@@ -1232,6 +1281,9 @@ async def test_concurrent_duplicate_intake_commits_one_row(session_factory) -> N
         timezone=TEST_TIMEZONE,
         language_code="en",
         reply_to_message_id=None,
+        username="runner",
+        first_name="Ran",
+        last_name=None,
     )
 
     async def intake() -> None:

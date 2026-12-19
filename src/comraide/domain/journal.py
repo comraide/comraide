@@ -83,6 +83,9 @@ class InboundObservation:
     timezone: str
     language_code: str | None
     reply_to_message_id: int | None
+    username: str | None
+    first_name: str | None
+    last_name: str | None
 
 
 @dataclass(frozen=True, slots=True)

@@ -11,7 +11,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import ParamSpec, TypeVar
 
-from sqlalchemy import ColumnElement, Select, delete, func, select, tuple_, update
+from sqlalchemy import ColumnElement, Row, Select, delete, func, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -95,18 +95,38 @@ async def _ensure_user(
     user_id: int,
     language_code: str | None,
     update_language: bool,
+    username: str | None = None,
+    first_name: str | None = None,
+    last_name: str | None = None,
 ) -> None:
     statement = pg_insert(UserRow).values(
         telegram_user_id=user_id,
         language_code=language_code,
+        username=username,
+        first_name=first_name,
+        last_name=last_name,
     )
-    if update_language and language_code is not None:
-        # Automatic sources only fill an empty preference; a manually set
-        # language is never overwritten because it is never NULL afterwards.
+    # Identity columns mirror the latest observation unconditionally, including
+    # removal: a username the user deleted overwrites back to NULL.
+    identity = {
+        "username":   statement.excluded.username,
+        "first_name": statement.excluded.first_name,
+        "last_name":  statement.excluded.last_name,
+    }
+    if update_language:
+        # Identity columns mirror the latest observation unconditionally, while
+        # automatic language sources only fill an empty preference: a manually
+        # set language is never overwritten because it is never NULL afterwards.
+        # The fill-only-if-empty rule lives in the column expression, not the
+        # update condition, so identity refresh is never blocked by it.
         statement = statement.on_conflict_do_update(
             index_elements=[UserRow.telegram_user_id],
-            set_={"language_code": statement.excluded.language_code},
-            where=UserRow.language_code.is_(None),
+            set_=identity
+            | {
+                "language_code": func.coalesce(
+                    UserRow.language_code, statement.excluded.language_code
+                )
+            },
         )
     else:
         statement = statement.on_conflict_do_nothing()
@@ -219,6 +239,9 @@ async def upsert_inbound(
         user_id=observation.user_id,
         language_code=observation.language_code,
         update_language=True,
+        username=observation.username,
+        first_name=observation.first_name,
+        last_name=observation.last_name,
     )
     # Command and intake replies use the stored preference, which a manual
     # /language choice controls; the telegram value is only the fallback.
@@ -624,7 +647,10 @@ async def stats_events(
     return StatsSummary(count=len(rows), sums=sums)
 
 
-async def list_users_with_counts(session: AsyncSession) -> list[TelegramUserSummary]:
+_UserSummaryTuple = tuple[int, str | None, str | None, str | None, str | None, int]
+
+
+def _user_summary_query() -> Select[_UserSummaryTuple]:
     message_count = (
         select(func.count())
         .select_from(MessageRow)
@@ -632,21 +658,37 @@ async def list_users_with_counts(session: AsyncSession) -> list[TelegramUserSumm
         .correlate(UserRow)
         .scalar_subquery()
     )
-    rows = await session.execute(
-        select(
-            UserRow.telegram_user_id,
-            UserRow.language_code,
-            message_count.label("message_count"),
-        ).order_by(UserRow.telegram_user_id)
+    return select(
+        UserRow.telegram_user_id,
+        UserRow.language_code,
+        UserRow.username,
+        UserRow.first_name,
+        UserRow.last_name,
+        message_count.label("message_count"),
     )
-    return [
-        TelegramUserSummary(
-            telegram_user_id=row.telegram_user_id,
-            language_code=row.language_code,
-            message_count=row.message_count,
-        )
-        for row in rows
-    ]
+
+
+def _to_user_summary(row: Row[_UserSummaryTuple]) -> TelegramUserSummary:
+    return TelegramUserSummary(
+        telegram_user_id=row.telegram_user_id,
+        language_code=row.language_code,
+        username=row.username,
+        first_name=row.first_name,
+        last_name=row.last_name,
+        message_count=row.message_count,
+    )
+
+
+async def list_users_with_counts(session: AsyncSession) -> list[TelegramUserSummary]:
+    rows = await session.execute(_user_summary_query().order_by(UserRow.telegram_user_id))
+    return [_to_user_summary(row) for row in rows]
+
+
+async def user_summary(session: AsyncSession, *, user_id: int) -> TelegramUserSummary | None:
+    row = (
+        await session.execute(_user_summary_query().where(UserRow.telegram_user_id == user_id))
+    ).first()
+    return _to_user_summary(row) if row is not None else None
 
 
 async def transcript_page(
@@ -1161,6 +1203,10 @@ class SqlReportingRepository:
     @_translates_persistence_errors
     async def list_users_with_counts(self) -> list[TelegramUserSummary]:
         return await list_users_with_counts(self._session)
+
+    @_translates_persistence_errors
+    async def user_summary(self, *, user_id: int) -> TelegramUserSummary | None:
+        return await user_summary(self._session, user_id=user_id)
 
     @_translates_persistence_errors
     async def transcript_page(

@@ -196,8 +196,18 @@ def make_telegram_message(
     chat_type: str = "private",
     edit_at: datetime | None = None,
     reply_to_message_id: int | None = None,
+    username: str | None = None,
+    first_name: str = "Test",
+    last_name: str | None = None,
 ) -> Message:
-    user = User(id=user_id, is_bot=False, first_name="Test", language_code=language_code)
+    user = User(
+        id=user_id,
+        is_bot=False,
+        first_name=first_name,
+        last_name=last_name,
+        username=username,
+        language_code=language_code,
+    )
     chat = Chat(id=chat_id, type=chat_type)
     reply_to = None
     if reply_to_message_id is not None:
@@ -232,6 +242,9 @@ def make_update(
     language_code: str | None = "en",
     chat_type: str = "private",
     reply_to_message_id: int | None = None,
+    username: str | None = None,
+    first_name: str = "Test",
+    last_name: str | None = None,
 ) -> Update:
     message = make_telegram_message(
         message_id=message_id,
@@ -243,6 +256,9 @@ def make_update(
         language_code=language_code,
         edit_at=edit_at if edited else None,
         reply_to_message_id=reply_to_message_id,
+        username=username,
+        first_name=first_name,
+        last_name=last_name,
     )
     if edited:
         return Update(update_id=update_id, edited_message=message)

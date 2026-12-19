@@ -30,6 +30,9 @@ class StatsSummary:
 class TelegramUserSummary:
     telegram_user_id: int
     language_code: str | None
+    username: str | None
+    first_name: str | None
+    last_name: str | None
     message_count: int
 
 
