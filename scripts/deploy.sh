@@ -161,8 +161,8 @@ download_compose() {
     local temporary
 
     if [[ -f compose.yaml ]]; then
-        info 'Using existing compose.yaml.'
-        return
+        cp -p compose.yaml compose.yaml.backup
+        info 'Replacing existing compose.yaml; previous copy is compose.yaml.backup.'
     fi
 
     info 'Downloading compose.yaml.'
@@ -371,6 +371,7 @@ app_is_running() {
 
 main() {
     unset DATABASE_URL
+    unset POSTGRES_PASSWORD
     local overwrite_choice env_backup was_running=false compose_version
 
     tty_readable=false

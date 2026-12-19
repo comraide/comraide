@@ -19,7 +19,8 @@ def install_mock_commands(
     docker = bin_dir / "docker"
     docker.write_text(
         f"""#!/usr/bin/env bash
-printf '%s | DATABASE_URL=%s\n' "$*" "${{DATABASE_URL-}}" >> "$DOCKER_MOCK_LOG"
+line="$* | DATABASE_URL=${{DATABASE_URL-}} POSTGRES_PASSWORD=${{POSTGRES_PASSWORD-}}"
+printf '%s\n' "$line" >> "$DOCKER_MOCK_LOG"
 if [[ $* == 'compose version' ]]; then
     echo 'Docker Compose version test'
 elif [[ $* == 'compose version --short' ]]; then
@@ -66,6 +67,7 @@ def run_deploy(
             "APP_IMAGE": "example/app:test",
             "COMRAIDE_DEPLOY_FORCE_STDIN": "1",
             "DATABASE_URL": "postgresql+psycopg://leak:leak@shell-leak:5432/leak",
+            "POSTGRES_PASSWORD": "shellleakpassword123",
             "DOCKER_MOCK_LOG": str(docker_log),
             "DOCKER_MOCK_PS": str(running_file),
             "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
@@ -83,6 +85,9 @@ def run_deploy(
     )
     commands = docker_log.read_text().splitlines() if docker_log.exists() else []
     return result, commands
+
+
+EMPTY_SHELL_VARS = " | DATABASE_URL= POSTGRES_PASSWORD="
 
 
 def new_env_input(compose_database: bool = True) -> str:
@@ -135,6 +140,17 @@ COMPOSE_PROFILES=compose-db,tls
 """
 
 
+def test_deploy_replaces_stale_compose_file(tmp_path: Path) -> None:
+    stale = tmp_path / "compose.yaml"
+    stale.write_text("stale: true\n")
+
+    result, _commands = run_deploy(tmp_path, "\n" + new_env_input())
+
+    assert result.returncode == 0, result.stderr
+    assert stale.read_text() == (ROOT / "compose.yaml").read_text()
+    assert (tmp_path / "compose.yaml.backup").read_text() == "stale: true\n"
+
+
 def test_deploy_downloads_compose_creates_env_and_starts_fresh_stack(tmp_path: Path) -> None:
     result, commands = run_deploy(tmp_path, "\n" + new_env_input())
 
@@ -151,11 +167,11 @@ def test_deploy_downloads_compose_creates_env_and_starts_fresh_stack(tmp_path: P
     assert password_match is not None
 
     compose_prefix = "compose --profile tls --profile compose-db"
-    assert "pull example/app:test | DATABASE_URL=" in commands
-    assert f"{compose_prefix} run --rm migrate | DATABASE_URL=" in commands
+    assert "pull example/app:test" + EMPTY_SHELL_VARS in commands
+    assert f"{compose_prefix} run --rm migrate" + EMPTY_SHELL_VARS in commands
     up_command = f"{compose_prefix} up --detach --no-build --no-deps bot web"
-    assert f"{up_command} | DATABASE_URL=" in commands
-    assert f"{compose_prefix} up --detach --no-build traefik | DATABASE_URL=" in commands
+    assert up_command + EMPTY_SHELL_VARS in commands
+    assert f"{compose_prefix} up --detach --no-build traefik" + EMPTY_SHELL_VARS in commands
     assert not any("--force-recreate" in command for command in commands)
 
 
@@ -168,9 +184,9 @@ def test_deploy_external_database_restarts_running_application(tmp_path: Path) -
     assert "Running application containers detected" in result.stdout
     assert "Start PostgreSQL" not in result.stderr
     compose_prefix = "compose --profile tls"
-    migrate_command = f"{compose_prefix} run --rm --no-deps migrate | DATABASE_URL="
+    migrate_command = f"{compose_prefix} run --rm --no-deps migrate" + EMPTY_SHELL_VARS
     up_flags = "up --detach --no-build --no-deps --force-recreate"
-    restart_command = f"{compose_prefix} {up_flags} bot web | DATABASE_URL="
+    restart_command = f"{compose_prefix} {up_flags} bot web" + EMPTY_SHELL_VARS
     assert migrate_command in commands
     assert restart_command in commands
     assert not any(command.startswith("compose --profile tls pull db") for command in commands)
@@ -184,7 +200,7 @@ def test_deploy_existing_compose_env_does_not_ask_database_question(tmp_path: Pa
     assert result.returncode == 0, result.stderr
     assert "Start PostgreSQL" not in result.stderr
     compose_prefix = "compose --profile tls --profile compose-db"
-    assert f"{compose_prefix} run --rm migrate | DATABASE_URL=" in commands
+    assert f"{compose_prefix} run --rm migrate" + EMPTY_SHELL_VARS in commands
     assert not any("--no-deps migrate" in command for command in commands)
     assert any(command.startswith(f"{compose_prefix} pull db") for command in commands)
 

@@ -17,3 +17,4 @@ __pycache__/
 frontend/node_modules/
 frontend/dist/
 src/comraide/web/static/
+compose.yaml.backup
