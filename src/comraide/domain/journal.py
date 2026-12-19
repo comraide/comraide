@@ -118,6 +118,7 @@ class OutboundObservation:
     body: str
     sent_at: datetime
     timezone: str
+    reminder_id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

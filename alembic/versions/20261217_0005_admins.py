@@ -22,12 +22,12 @@ def upgrade() -> None:
     op.create_table(
         "admins",
         sa.Column("id", sa.BigInteger(), sa.Identity(always=True), primary_key=True),
-        sa.Column("email", sa.String(length=320), nullable=False),
+        sa.Column("email",         sa.String(length=320), nullable=False),
         sa.Column("password_hash", sa.String(length=256), nullable=False),
         sa.Column(
             "created_at",
             sa.DateTime(timezone=True),
-            nullable    = False,
+            nullable       = False,
             server_default = sa.text("now()"),
         ),
         sa.UniqueConstraint("email", name="admins_email_key"),

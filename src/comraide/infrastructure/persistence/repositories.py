@@ -35,9 +35,11 @@ from comraide.domain.ports import (
     JournalRepository,
     MemoryRepository,
     PersistenceError,
+    ReminderRepository,
     ReportingRepository,
     UserRepository,
 )
+from comraide.domain.reminders import Reminder, ReminderInput, ReminderStatus
 from comraide.domain.reporting import (
     AdminAccount,
     KeySum,
@@ -51,6 +53,7 @@ from comraide.infrastructure.persistence.models import (
     AdminRow,
     EventRow,
     MessageRow,
+    ReminderRow,
     UserFactRow,
     UserRow,
 )
@@ -134,6 +137,23 @@ async def set_user_language(
         update(UserRow)
         .where(UserRow.telegram_user_id == user_id)
         .values(language_code=language_code)
+    )
+
+
+async def _cancel_active_reminders(
+    session: AsyncSession,
+    *,
+    chat_id: int,
+    telegram_message_id: int,
+) -> None:
+    await session.execute(
+        update(ReminderRow)
+        .where(
+            ReminderRow.chat_id == chat_id,
+            ReminderRow.telegram_message_id == telegram_message_id,
+            ReminderRow.status == ReminderStatus.ACTIVE.value,
+        )
+        .values(status=ReminderStatus.CANCELLED.value)
     )
 
 
@@ -263,6 +283,14 @@ async def upsert_inbound(
             row.body = observation.body
             row.generation += 1
             await _delete_events(
+                session,
+                chat_id=observation.chat_id,
+                telegram_message_id=observation.telegram_message_id,
+            )
+            # Changed text retires the message's active reminders immediately,
+            # mirroring event deletion: a superseded schedule must not fire
+            # while the new interpretation is still being extracted.
+            await _cancel_active_reminders(
                 session,
                 chat_id=observation.chat_id,
                 telegram_message_id=observation.telegram_message_id,
@@ -463,6 +491,7 @@ async def record_outbound(session: AsyncSession, observation: OutboundObservatio
             timezone=observation.timezone,
             status=MessageStatus.IGNORED.value,
             generation=0,
+            reminder_id=observation.reminder_id,
         )
         .on_conflict_do_nothing()
     )
@@ -828,6 +857,123 @@ async def finish_event(
     return applied is not None
 
 
+def _reminder_from_row(row: ReminderRow) -> Reminder:
+    return Reminder(
+        id=int(row.id),
+        chat_id=row.chat_id,
+        user_id=row.user_id,
+        body=row.body,
+        cron=row.cron,
+        next_fire_at=ensure_aware_utc(row.next_fire_at),
+        timezone=row.timezone,
+    )
+
+
+async def replace_reminders_for_message(
+    session: AsyncSession,
+    *,
+    chat_id: int,
+    telegram_message_id: int,
+    user_id: int,
+    reminders: list[ReminderInput],
+) -> None:
+    # Superseded interpretations retire instead of disappearing: notification
+    # rows keep pointing at the cancelled reminder they were sent for.
+    await session.execute(
+        update(ReminderRow)
+        .where(
+            ReminderRow.chat_id == chat_id,
+            ReminderRow.telegram_message_id == telegram_message_id,
+            ReminderRow.status == ReminderStatus.ACTIVE.value,
+        )
+        .values(status=ReminderStatus.CANCELLED.value)
+    )
+    for reminder in reminders:
+        session.add(
+            ReminderRow(
+                chat_id=chat_id,
+                telegram_message_id=telegram_message_id,
+                user_id=user_id,
+                body=reminder.body,
+                cron=reminder.cron,
+                next_fire_at=ensure_aware_utc(reminder.next_fire_at),
+                timezone=reminder.timezone,
+                status=ReminderStatus.ACTIVE.value,
+            )
+        )
+
+
+async def due_reminders(session: AsyncSession, *, now: datetime, limit: int) -> list[Reminder]:
+    rows = await session.scalars(
+        select(ReminderRow)
+        .where(
+            ReminderRow.status == ReminderStatus.ACTIVE.value,
+            ReminderRow.next_fire_at <= ensure_aware_utc(now),
+        )
+        .order_by(ReminderRow.next_fire_at, ReminderRow.id)
+        .limit(limit)
+    )
+    return [_reminder_from_row(row) for row in rows]
+
+
+async def advance_reminder(
+    session: AsyncSession,
+    *,
+    reminder_id: int,
+    expected_next_fire_at: datetime,
+    new_next_fire_at: datetime | None,
+) -> bool:
+    if new_next_fire_at is None:
+        values: dict[str, object] = {"status": ReminderStatus.COMPLETED.value}
+    else:
+        values = {"next_fire_at": ensure_aware_utc(new_next_fire_at)}
+    updated = await session.scalar(
+        update(ReminderRow)
+        .where(
+            ReminderRow.id == reminder_id,
+            ReminderRow.status == ReminderStatus.ACTIVE.value,
+            ReminderRow.next_fire_at == ensure_aware_utc(expected_next_fire_at),
+        )
+        .values(**values)
+        .returning(ReminderRow.id)
+    )
+    return updated is not None
+
+
+async def list_active_reminders(
+    session: AsyncSession,
+    *,
+    user_id: int,
+    limit: int,
+) -> tuple[list[Reminder], int]:
+    condition = (
+        ReminderRow.user_id == user_id,
+        ReminderRow.status == ReminderStatus.ACTIVE.value,
+    )
+    rows = await session.scalars(
+        select(ReminderRow)
+        .where(*condition)
+        .order_by(ReminderRow.next_fire_at, ReminderRow.id)
+        .limit(limit)
+    )
+    total = await session.scalar(select(func.count()).select_from(ReminderRow).where(*condition))
+    return [_reminder_from_row(row) for row in rows], int(total or 0)
+
+
+async def cancel_reminder(session: AsyncSession, *, reminder_id: int, user_id: int) -> bool:
+    cancelled = await session.scalar(
+        update(ReminderRow)
+        .where(
+            ReminderRow.id == reminder_id,
+            ReminderRow.user_id == user_id,
+            ReminderRow.status == ReminderStatus.ACTIVE.value,
+        )
+        .values(status=ReminderStatus.CANCELLED.value)
+        .returning(ReminderRow.id)
+    )
+    return cancelled is not None
+
+
 class SqlJournalRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -921,6 +1067,55 @@ class SqlMemoryRepository:
     @_translates_persistence_errors
     async def upsert_facts(self, *, user_id: int, facts: list[FactInput]) -> None:
         await upsert_facts(self._session, user_id=user_id, facts=facts)
+
+
+class SqlReminderRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    @_translates_persistence_errors
+    async def replace_for_message(
+        self,
+        *,
+        chat_id: int,
+        telegram_message_id: int,
+        user_id: int,
+        reminders: list[ReminderInput],
+    ) -> None:
+        await replace_reminders_for_message(
+            self._session,
+            chat_id=chat_id,
+            telegram_message_id=telegram_message_id,
+            user_id=user_id,
+            reminders=reminders,
+        )
+
+    @_translates_persistence_errors
+    async def due_reminders(self, *, now: datetime, limit: int) -> list[Reminder]:
+        return await due_reminders(self._session, now=now, limit=limit)
+
+    @_translates_persistence_errors
+    async def advance(
+        self,
+        *,
+        reminder_id: int,
+        expected_next_fire_at: datetime,
+        new_next_fire_at: datetime | None,
+    ) -> bool:
+        return await advance_reminder(
+            self._session,
+            reminder_id=reminder_id,
+            expected_next_fire_at=expected_next_fire_at,
+            new_next_fire_at=new_next_fire_at,
+        )
+
+    @_translates_persistence_errors
+    async def list_active(self, *, user_id: int, limit: int) -> tuple[list[Reminder], int]:
+        return await list_active_reminders(self._session, user_id=user_id, limit=limit)
+
+    @_translates_persistence_errors
+    async def cancel(self, *, reminder_id: int, user_id: int) -> bool:
+        return await cancel_reminder(self._session, reminder_id=reminder_id, user_id=user_id)
 
 
 class SqlReportingRepository:
@@ -1025,6 +1220,7 @@ class SqlUnitOfWork:
         self.journal: JournalRepository = SqlJournalRepository(session)
         self.users: UserRepository = SqlUserRepository(session)
         self.memory: MemoryRepository = SqlMemoryRepository(session)
+        self.reminders: ReminderRepository = SqlReminderRepository(session)
         self.reporting: ReportingRepository = SqlReportingRepository(session)
         self.admins: AdminRepository = SqlAdminRepository(session)
 

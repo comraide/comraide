@@ -1,13 +1,15 @@
-"""Slash-command use cases: /help /list /stats /retry /language."""
+"""Slash-command use cases: /help /list /stats /retry /language /reminders."""
 
 import re
 from dataclasses import dataclass
 from datetime import date
+from zoneinfo import ZoneInfo
 
 from comraide.application.reporting import format_list, format_stats
 from comraide.domain.journal import RetryOutcome, command_name
 from comraide.domain.ports import UnitOfWork
-from comraide.shared.i18n import catalog_text, supported_locales
+from comraide.domain.reminders import Reminder
+from comraide.shared.i18n import catalog_plural, catalog_text, supported_locales
 
 KeyboardRow = tuple[tuple[str, str], ...]
 KeyboardRows = tuple[KeyboardRow, ...]
@@ -84,6 +86,55 @@ async def language_prompt(uow: UnitOfWork, *, user_id: int, locale: str) -> Comm
     )
 
 
+REMINDERS_LIST_LIMIT = 20
+REMINDER_CANCEL_LABEL_CHARS = 24
+
+
+def _reminder_line(index: int, reminder: Reminder, *, locale: str) -> str:
+    when = reminder.next_fire_at.astimezone(ZoneInfo(reminder.timezone)).strftime("%Y-%m-%d %H:%M")
+    if reminder.cron is None:
+        return catalog_text(
+            locale, "cmd.reminders.line_once", index=index, body=reminder.body, when=when
+        )
+    return catalog_text(
+        locale,
+        "cmd.reminders.line_repeating",
+        index=index,
+        body=reminder.body,
+        when=when,
+        cron=reminder.cron,
+    )
+
+
+def reminders_response(reminders: list[Reminder], total: int, *, locale: str) -> CommandResponse:
+    if not reminders:
+        return CommandResponse(text=catalog_text(locale, "cmd.reminders.empty"))
+    lines = [catalog_text(locale, "cmd.reminders.header")]
+    rows: list[KeyboardRow] = []
+    for index, reminder in enumerate(reminders, start=1):
+        lines.append(_reminder_line(index, reminder, locale=locale))
+        label_body = reminder.body[:REMINDER_CANCEL_LABEL_CHARS]
+        rows.append(
+            (
+                (
+                    catalog_text(locale, "cmd.reminders.cancel", body=label_body),
+                    f"reminder:cancel:{reminder.id}",
+                ),
+            )
+        )
+    hidden = total - len(reminders)
+    if hidden > 0:
+        lines.append(
+            catalog_plural(locale, "cmd.reminders.more", "cmd.reminders.more_plural", hidden)
+        )
+    return CommandResponse(text="\n".join(lines), keyboard=tuple(rows))
+
+
+async def reminders_prompt(uow: UnitOfWork, *, user_id: int, locale: str) -> CommandResponse:
+    listed, total = await uow.reminders.list_active(user_id=user_id, limit=REMINDERS_LIST_LIMIT)
+    return reminders_response(listed, total, locale=locale)
+
+
 async def command_response(
     uow: UnitOfWork,
     *,
@@ -99,6 +150,10 @@ async def command_response(
         return CommandResponse(text=catalog_text(locale, "bot.help"))
     if name == "language":
         return await language_prompt(uow, user_id=user_id, locale=locale)
+    if name == "reminders":
+        if len(parts) != 1:
+            return CommandResponse(text=catalog_text(locale, "cmd.reminders.usage"))
+        return await reminders_prompt(uow, user_id=user_id, locale=locale)
     if name in {"list", "stats"}:
         parsed = _parse_period(parts, name, locale=locale)
         if isinstance(parsed, str):

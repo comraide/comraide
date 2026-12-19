@@ -19,6 +19,7 @@ from comraide.domain.journal import (
     PendingMessage,
 )
 from comraide.domain.memory import FactInput, UserFact
+from comraide.domain.reminders import Reminder, ReminderInput
 from comraide.domain.reporting import (
     AdminAccount,
     ListedEvent,
@@ -127,6 +128,43 @@ class MemoryRepository(Protocol):
     async def upsert_facts(self, *, user_id: int, facts: list[FactInput]) -> None: ...
 
 
+class ReminderRepository(Protocol):
+    """Persistence port for scheduled reminders."""
+
+    async def replace_for_message(
+        self,
+        *,
+        chat_id: int,
+        telegram_message_id: int,
+        user_id: int,
+        reminders: list[ReminderInput],
+    ) -> None:
+        """Cancel the message's active reminders and insert the new interpretation."""
+        ...
+
+    async def due_reminders(self, *, now: datetime, limit: int) -> list[Reminder]:
+        """Active reminders due at or before the instant, oldest first."""
+        ...
+
+    async def advance(
+        self,
+        *,
+        reminder_id: int,
+        expected_next_fire_at: datetime,
+        new_next_fire_at: datetime | None,
+    ) -> bool:
+        """Conditionally complete (None) or reschedule a still-active reminder."""
+        ...
+
+    async def list_active(self, *, user_id: int, limit: int) -> tuple[list[Reminder], int]:
+        """Active reminders soonest first, plus their total count."""
+        ...
+
+    async def cancel(self, *, reminder_id: int, user_id: int) -> bool:
+        """Cancel exactly once, only for the owning user; False when not active."""
+        ...
+
+
 class UserRepository(Protocol):
     """Persistence port for user accounts and language preferences."""
 
@@ -200,6 +238,7 @@ class UnitOfWork(Protocol):
     journal: JournalRepository
     users: UserRepository
     memory: MemoryRepository
+    reminders: ReminderRepository
     reporting: ReportingRepository
     admins: AdminRepository
 

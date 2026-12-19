@@ -51,6 +51,8 @@ def test_hierarchical_workout_tree_validates() -> None:
             ],
             "facts": [],
             "finish_ongoing_at": None,
+            "reminders": [],
+            "reminder_error": None,
         }
     )
     assert len(result.events) == 1
@@ -68,6 +70,8 @@ def test_fact_names_must_be_lowercase_snake_case() -> None:
                     "events": [],
                     "facts": [{"name": name, "value": "Mexico"}],
                     "finish_ongoing_at": None,
+                    "reminders": [],
+                    "reminder_error": None,
                 }
             )
     result = validate_extraction_payload(
@@ -76,6 +80,8 @@ def test_fact_names_must_be_lowercase_snake_case() -> None:
             "events": [],
             "facts": [{"name": "home_location", "value": "Mexico"}],
             "finish_ongoing_at": None,
+            "reminders": [],
+            "reminder_error": None,
         }
     )
     assert result.facts[0].name == "home_location"
@@ -96,17 +102,38 @@ def test_facts_are_bounded_per_message() -> None:
     facts = [{"name": f"fact_{index}", "value": "x"} for index in range(11)]
     with pytest.raises(ExtractionValidationError):
         validate_extraction_payload(
-            {"language": "en", "events": [], "facts": facts, "finish_ongoing_at": None}
+            {
+                "language": "en",
+                "events": [],
+                "facts": facts,
+                "finish_ongoing_at": None,
+                "reminders": [],
+                "reminder_error": None,
+            }
         )
     result = validate_extraction_payload(
-        {"language": "en", "events": [], "facts": facts[:10], "finish_ongoing_at": None}
+        {
+            "language": "en",
+            "events": [],
+            "facts": facts[:10],
+            "finish_ongoing_at": None,
+            "reminders": [],
+            "reminder_error": None,
+        }
     )
     assert len(result.facts) == 10
 
 
 def test_empty_events_is_the_no_event_variant() -> None:
     result = validate_extraction_payload(
-        {"language": "en", "events": [], "facts": [], "finish_ongoing_at": None}
+        {
+            "language": "en",
+            "events": [],
+            "facts": [],
+            "finish_ongoing_at": None,
+            "reminders": [],
+            "reminder_error": None,
+        }
     )
     assert result.events == []
 
@@ -118,6 +145,8 @@ def test_multiple_root_events_validate() -> None:
             "events": [valid_root(), valid_root(tags=["food"], data={"calories_kcal": 0})],
             "facts": [],
             "finish_ongoing_at": None,
+            "reminders": [],
+            "reminder_error": None,
         }
     )
     assert len(result.events) == 2
@@ -144,6 +173,8 @@ def test_invalid_tags_are_rejected(tags: list[str]) -> None:
                 "events": [valid_root(tags=tags)],
                 "facts": [],
                 "finish_ongoing_at": None,
+                "reminders": [],
+                "reminder_error": None,
             }
         )
 
@@ -167,6 +198,8 @@ def test_duplicate_tags_are_deduplicated() -> None:
             "events": [valid_root(tags=["run", "run", "run"])],
             "facts": [],
             "finish_ongoing_at": None,
+            "reminders": [],
+            "reminder_error": None,
         }
     )
     assert result.events[0].tags == ["run"]
@@ -179,6 +212,8 @@ def test_unicode_tags_are_accepted() -> None:
             "events": [valid_root(tags=["прогулка", "чтение"])],
             "facts": [],
             "finish_ongoing_at": None,
+            "reminders": [],
+            "reminder_error": None,
         }
     )
     assert result.events[0].tags == ["прогулка", "чтение"]
@@ -203,6 +238,8 @@ def test_invalid_data_objects_are_rejected(data: dict[str, object]) -> None:
                 "events": [valid_root(data=data)],
                 "facts": [],
                 "finish_ongoing_at": None,
+                "reminders": [],
+                "reminder_error": None,
             }
         )
 
@@ -214,6 +251,8 @@ def test_negative_numbers_are_allowed_for_temperature_like_values() -> None:
             "events": [valid_root(data={"temperature_c": -5})],
             "facts": [],
             "finish_ongoing_at": None,
+            "reminders": [],
+            "reminder_error": None,
         }
     )
     assert result.events[0].data["temperature_c"] == -5
@@ -249,6 +288,8 @@ def test_children_count_is_bounded() -> None:
                 "events": [valid_root(children=children)],
                 "facts": [],
                 "finish_ongoing_at": None,
+                "reminders": [],
+                "reminder_error": None,
             }
         )
 
@@ -261,6 +302,8 @@ def test_unknown_keys_are_rejected() -> None:
                 "events": [valid_root(extra=1)],
                 "facts": [],
                 "finish_ongoing_at": None,
+                "reminders": [],
+                "reminder_error": None,
             }
         )
     with pytest.raises(ExtractionValidationError):
@@ -275,6 +318,8 @@ def test_invalid_date_strings_are_rejected() -> None:
                 "events": [valid_root(event_date="not-a-date")],
                 "facts": [],
                 "finish_ongoing_at": None,
+                "reminders": [],
+                "reminder_error": None,
             }
         )
     with pytest.raises(ExtractionValidationError):
@@ -284,6 +329,8 @@ def test_invalid_date_strings_are_rejected() -> None:
                 "events": [valid_root(event_date="2026-13-40")],
                 "facts": [],
                 "finish_ongoing_at": None,
+                "reminders": [],
+                "reminder_error": None,
             }
         )
 
@@ -326,7 +373,14 @@ def ongoing_event_payload(**overrides: object) -> dict[str, object]:
 
 
 def payload_with(event: dict[str, object]) -> dict[str, object]:
-    return {"language": "en", "events": [event], "facts": [], "finish_ongoing_at": None}
+    return {
+        "language": "en",
+        "events": [event],
+        "facts": [],
+        "finish_ongoing_at": None,
+        "reminders": [],
+        "reminder_error": None,
+    }
 
 
 def test_ongoing_event_requires_start_and_label() -> None:
@@ -383,6 +437,8 @@ def test_datetimes_must_be_naive_local_wall_time() -> None:
                 "events": [],
                 "facts": [],
                 "finish_ongoing_at": "2026-01-01T11:00:00+03:00",
+                "reminders": [],
+                "reminder_error": None,
             }
         )
     result = validate_extraction_payload(
@@ -391,6 +447,8 @@ def test_datetimes_must_be_naive_local_wall_time() -> None:
             "events": [],
             "facts": [],
             "finish_ongoing_at": "2026-01-01T11:00:00",
+            "reminders": [],
+            "reminder_error": None,
         }
     )
     assert result.finish_ongoing_at == datetime(2026, 1, 1, 11, 0)

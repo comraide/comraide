@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import logging
+from datetime import UTC, datetime
 
 from aiogram import Bot
 from aiogram.exceptions import (
@@ -13,6 +14,7 @@ from aiogram.types import Update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from comraide.application.processing import PendingProcessor
+from comraide.application.reminders import ReminderScheduler
 from comraide.application.replies import ReplyService
 from comraide.application.updates import JournalApplication
 from comraide.domain.ports import EventExtractor, MessageSender, PersistenceError
@@ -126,6 +128,24 @@ async def polling_loop(
             await asyncio.sleep(error_backoff_seconds)
 
 
+async def reminder_loop(
+    *,
+    scheduler: ReminderScheduler,
+    interval_seconds: float,
+) -> None:
+    """Fire due reminders on a fixed cadence, surviving database and runtime faults."""
+    while True:
+        try:
+            await scheduler.run_due(datetime.now(UTC))
+        except PersistenceError:
+            logger.warning("reminder pass skipped: database unavailable", exc_info=True)
+        except Exception:
+            # The loop is the process supervision boundary for scheduled delivery:
+            # a faulty reminder must never silence the remaining schedule.
+            logger.exception("reminder pass failed")
+        await asyncio.sleep(interval_seconds)
+
+
 async def run_bot(settings: Settings) -> None:
     engine = create_engine_for_url(settings.database_url)
     session_factory = create_session_factory(engine)
@@ -138,23 +158,38 @@ async def run_bot(settings: Settings) -> None:
         max_output_tokens=settings.openai_max_output_tokens,
         structured_output=settings.openai_structured_output,
     )
+    sender = AiogramTelegramSender(bot)
     application = build_application(
         settings=settings,
         session_factory=session_factory,
-        sender=AiogramTelegramSender(bot),
+        sender=sender,
         extractor=extractor,
+    )
+    scheduler = ReminderScheduler(
+        uow_factory=uow_factory(session_factory),
+        sender=sender,
+        timezone=settings.timezone,
     )
     try:
         try:
             await bot.delete_webhook(drop_pending_updates=False)
         except TelegramAPIError:
             raise RuntimeError("telegram webhook cleanup failed") from None
-        await polling_loop(
-            bot=bot,
-            application=application,
-            polling_timeout_seconds=settings.polling_timeout_seconds,
-            error_backoff_seconds=settings.polling_error_backoff_seconds,
-        )
+        async with asyncio.TaskGroup() as tasks:
+            tasks.create_task(
+                polling_loop(
+                    bot=bot,
+                    application=application,
+                    polling_timeout_seconds=settings.polling_timeout_seconds,
+                    error_backoff_seconds=settings.polling_error_backoff_seconds,
+                )
+            )
+            tasks.create_task(
+                reminder_loop(
+                    scheduler=scheduler,
+                    interval_seconds=settings.reminder_check_interval_seconds,
+                )
+            )
     finally:
         await extractor.aclose()
         await bot.session.close()

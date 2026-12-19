@@ -15,7 +15,13 @@ from comraide.infrastructure.persistence.database import (
     create_engine_for_url,
     create_session_factory,
 )
-from comraide.infrastructure.persistence.models import EventRow, MessageRow, UserFactRow, UserRow
+from comraide.infrastructure.persistence.models import (
+    EventRow,
+    MessageRow,
+    ReminderRow,
+    UserFactRow,
+    UserRow,
+)
 from comraide.interfaces.telegram.polling import build_application
 from comraide.shared.config import Settings
 from tests.helpers import CHAT_ID, TEST_TIMEZONE, USER_ID, FakeSender, ScriptedExtractor
@@ -154,6 +160,14 @@ async def fetch_facts(session_factory: async_sessionmaker[AsyncSession]) -> list
         rows = await session.scalars(
             select(UserFactRow).order_by(UserFactRow.user_id, UserFactRow.name)
         )
+        return list(rows.all())
+
+
+async def fetch_reminders(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> list[ReminderRow]:
+    async with session_factory() as session:
+        rows = await session.scalars(select(ReminderRow).order_by(ReminderRow.id))
         return list(rows.all())
 
 

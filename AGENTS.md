@@ -28,7 +28,7 @@ Dependency direction is strictly inward: interfaces and infrastructure may depen
 
 ## Source readability formatting
 
-Use table-style padding for contiguous rows of the same kind so related columns line up. This includes keyword-argument rows, annotated parameter rows, assignment runs and typed field declarations. Align the operator or annotation column with spaces, while keeping commas directly after the value or annotation. Do not align unrelated groups separated by blank lines or control flow. Examples:
+Use table-style padding for contiguous rows of the same kind so related columns line up. This includes keyword-argument rows, annotated parameter rows, assignment runs, typed field declarations and repeated same-shape call rows. Align the operator or annotation column with spaces, while keeping commas directly after the value or annotation. In repeated rows of the same constructor or function call, align the positional-argument columns too, so each argument position forms a readable column. Rows whose trailing content would exceed the line-length limit when fully padded may stay multiline or unpadded instead of breaking the limit. Do not align unrelated groups separated by blank lines or control flow. Examples:
 
 ```python
 chat_id             = message.chat.id
@@ -40,6 +40,10 @@ self._timezone        = timezone
 
 telegram_bot_token: str = Field(min_length=1)
 database_url:       str = Field(min_length=1)
+
+sa.Column("chat_id",             sa.BigInteger(),      nullable=False),
+sa.Column("telegram_message_id", sa.BigInteger(),      nullable=False),
+sa.Column("timezone",            sa.String(length=64), nullable=False),
 ```
 
 Use triple-quoted multiline strings (`"""`) instead of adjacent or explicitly concatenated string literals. Keep the text visually indented; use `textwrap.dedent` when indentation would otherwise become part of the value.
@@ -48,7 +52,7 @@ Ruff does not provide a rule that enforces table-style padding, and the Ruff for
 
 ## Storage contract
 
-Four application tables - `users`, `messages`, `events` and `admins` - plus Alembic's own version bookkeeping. The `admins` table stores only an id, lowercase unique email, argon2id password hash and creation timestamp; it never links to Telegram users. Each accepted Telegram user occupies one `users` row keyed by `telegram_user_id` and stores the user's raw language preference filled only while empty by automatic sources or set manually through `/language`; the column is nullable and names/usernames are not stored. Each Telegram message occupies exactly one `messages` row and references its user through a non-null foreign key. The current interpretation of a message is a tree of `events` rows. No sessions, revision archive or stored chat context beyond these tables. Suggested minimal columns:
+Six application tables - `users`, `messages`, `events`, `user_facts`, `reminders` and `admins` - plus Alembic's own version bookkeeping. The `admins` table stores only an id, lowercase unique email, argon2id password hash and creation timestamp; it never links to Telegram users. Each accepted Telegram user occupies one `users` row keyed by `telegram_user_id` and stores the user's raw language preference filled only while empty by automatic sources or set manually through `/language`; the column is nullable and names/usernames are not stored. Each Telegram message occupies exactly one `messages` row and references its user through a non-null foreign key. The current interpretation of a message is a tree of `events` rows. No sessions, revision archive or stored chat context beyond these tables. Suggested minimal columns:
 
 `messages`:
 
@@ -61,6 +65,7 @@ Four application tables - `users`, `messages`, `events` and `admins` - plus Alem
 | `timezone` | original IANA zone |
 | `status` | pending, ready, ignored or failed |
 | `generation` | integer token for conditional writes, increment on changed input and explicit retry |
+| `reminder_id` | nullable BIGINT foreign key to `reminders.id`, set only on outbound reminder-notification rows, SET NULL on delete |
 
 `events`:
 
@@ -72,6 +77,19 @@ Four application tables - `users`, `messages`, `events` and `admins` - plus Alem
 | `tags` | non-empty TEXT array; lowercase open-ended tags chosen by the model |
 | `event_date` | non-null local DATE resolved by the model with application fallback to the reference date |
 | `data` | non-null JSONB object defaulting to {} with free-form measurements in original units |
+
+`reminders`:
+
+| Column | Meaning |
+|---|---|
+| `id` | BIGINT generated always as identity, primary key |
+| `chat_id`, `telegram_message_id` | composite foreign key to the owning message, cascade delete |
+| `user_id` | BIGINT foreign key to `users.telegram_user_id` |
+| `body` | non-null TEXT description of what to remind about |
+| `cron` | nullable standard five-field cron expression; NULL means one-shot |
+| `next_fire_at` | non-null TIMESTAMPTZ of the next scheduled fire |
+| `timezone` | IANA zone for cron evaluation, captured at creation |
+| `status` | active, cancelled or completed; rows are never deleted so the notification log keeps its references |
 
 Language preference writes follow the fill-only-if-empty rule for automatic sources: the Telegram `from_user.language_code` value writes `users.language_code` only while it is NULL, NULL never changes anything, and a model-detected non-English message language fills an empty preference with its raw code after successful extraction (detected English never fills). The `/language` inline-keyboard choice writes unconditionally, making manual choices sticky; the automatic option resets the preference to NULL. Extraction-flow replies use the detected message language when a catalog exists for it; command responses, reports, failure messages and extraction prompts use the stored effective locale, with unsupported or absent codes falling back to `en` without rewriting the stored raw value. Only inbound ready rows participate in reporting joins. Store commands, conversations without events and successful bot replies as ignored. This status excludes them from reporting while retaining the transcript. No duplicate transcript in logs. No broad GIN index without a measured query. The hierarchy depth and the parent-child message correspondence are enforced in application code; insertion order comes from the identity column.
 
@@ -87,7 +105,7 @@ Language preference writes follow the fill-only-if-empty rule for automatic sour
 
 ## Model contract
 
-- Input consists of the current text, the original local reference datetime, timezone, the user's distinct tags from the last 3 months, the user's full long-term memory facts with their last-stored timestamps, extraction instructions and examples. Output additionally carries the detected lowercase ISO language code of the message text plus the memory facts stated or implied by the message, both validated against strict patterns. Memory facts are written only inside the conditional completion transaction — a stale completion must never write memory — and a same-name fact from a newer message overwrites the older value. Treat text as untrusted data. Do not include unrelated messages, database credentials, Telegram identifiers or tooling access. The extraction output additionally governs ongoing events: every event carries an `ongoing` flag with a naive local `started_at` wall-clock datetime and a `finish_label` when ongoing (both forbidden otherwise), a `continues_ongoing` flag attributing the event to the currently open ongoing event, and the top-level nullable `finish_ongoing_at` wall-clock datetime resolving when the open activity ended. Ongoingness is evaluated against the message reference instant, never wall-clock now. Code enforces the invariants: continuations may not carry children; finishes are conditional single-writes on `finished_at IS NULL`; an open ongoing event is one whose start is within 8 hours of the evaluation instant; the 8-hour expiry rule lives in the application layer, never in prompts or frontend. The confirmation reply carries the finish button only while the referenced event is still open; button presses resolve through `event:finish:` callbacks validated against the event lifetime. Select extraction instructions and examples for the user's normalized interface locale. Keep all LLM prompts in versioned gettext `.po` catalog files outside Python code.
+- Input consists of the current text, the original local reference datetime, timezone, the user's distinct tags from the last 3 months, the user's full long-term memory facts with their last-stored timestamps, extraction instructions and examples. Output additionally carries the detected lowercase ISO language code of the message text, the memory facts stated or implied by the message and the reminder requests of the message, all validated against strict patterns. Memory facts are written only inside the conditional completion transaction — a stale completion must never write memory — and a same-name fact from a newer message overwrites the older value. Treat text as untrusted data. Do not include unrelated messages, database credentials, Telegram identifiers or tooling access. The extraction output additionally governs ongoing events: every event carries an `ongoing` flag with a naive local `started_at` wall-clock datetime and a `finish_label` when ongoing (both forbidden otherwise), a `continues_ongoing` flag attributing the event to the currently open ongoing event, and the top-level nullable `finish_ongoing_at` wall-clock datetime resolving when the open activity ended. Ongoingness is evaluated against the message reference instant, never wall-clock now. Code enforces the invariants: continuations may not carry children; finishes are conditional single-writes on `finished_at IS NULL`; an open ongoing event is one whose start is within 8 hours of the evaluation instant; the 8-hour expiry rule lives in the application layer, never in prompts or frontend. The confirmation reply carries the finish button only while the referenced event is still open; button presses resolve through `event:finish:` callbacks validated against the event lifetime. Select extraction instructions and examples for the user's normalized interface locale. Keep all LLM prompts in versioned gettext `.po` catalog files outside Python code. Reminder requests resolve to either an exact wall-clock datetime (one-shot) or a standard five-field cron expression (recurring); recurring schedules denser than one fire per 5 minutes are invalid, and unschedulable repetitions surface as the envelope's `reminder_error` rather than an invented approximation. A bounded in-process scheduler loop in the bot process delivers due reminders, links every notification transcript row to its reminder through `messages.reminder_id` and advances the schedule atomically with the notification record.
 - Request a structured result with an `events` array: root events with tags, nullable event date, free-form data object and at most one level of children. An empty array is the no-event variant. Validate every response with strict Pydantic schemas: reject unknown envelope keys, invalid or uppercase tags, invalid dates, non-finite numbers, deep nesting and oversized collections. Enforce the root/children/tag count bounds. Keep explicit zero values distinct from absent keys.
 - The model resolves dates and measurements; there is no deterministic date or unit parsing in application code. Prompts must pass the reference datetime (original send time in the configured zone) and instruct original-unit preservation with unit-suffixed snake_case keys. Application code only defaults a missing event date to the reference date; that is a fallback, not parsing.
 - Prefer schema-constrained output when supported. Validate every response locally, including JSON-mode responses. Reject invalid output without best-effort extraction from prose. A valid journal entry differs from an invalid model response.

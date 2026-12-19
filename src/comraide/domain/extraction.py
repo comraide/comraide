@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from comraide.domain.journal import OngoingEvent
 from comraide.domain.memory import UserFact
+from comraide.domain.reminders import MAX_REMINDER_BODY_CHARS, validate_cron_expression
 
 MAX_ROOT_EVENTS = 5
 MAX_CHILD_EVENTS = 20
@@ -20,6 +21,8 @@ MAX_DATA_STRING = 200
 MAX_FACTS_PER_MESSAGE = 10
 MAX_FACT_NAME_CHARS = 64
 MAX_FACT_VALUE_CHARS = 200
+MAX_REMINDERS_PER_MESSAGE = 5
+MAX_REMINDER_ERROR_CHARS = 200
 
 _TAG_RE = re.compile(r"^\w[\w-]*$", re.UNICODE)
 _LANGUAGE_RE = re.compile(r"^[a-z]{2,3}(-[a-z]{2,8})?$")
@@ -198,18 +201,63 @@ class ExtractedFact(StrictSchema):
         return value
 
 
+class ExtractedReminder(StrictSchema):
+    """One reminder request: exactly one of a one-shot wall time or a cron schedule."""
+
+    body: str
+    fire_at: datetime | None
+    cron: str | None
+
+    @field_validator("body")
+    @classmethod
+    def check_body(cls, value: str) -> str:
+        if not value.strip() or len(value) > MAX_REMINDER_BODY_CHARS:
+            msg = "reminder bodies must be non-empty short strings"
+            raise ValueError(msg)
+        return value
+
+    @field_validator("fire_at")
+    @classmethod
+    def check_fire_at(cls, value: datetime | None) -> datetime | None:
+        return _validate_naive_local_datetime(value)
+
+    @field_validator("cron")
+    @classmethod
+    def check_cron(cls, value: str | None) -> str | None:
+        if value is not None:
+            validate_cron_expression(value)
+        return value
+
+    @model_validator(mode="after")
+    def check_exactly_one_schedule(self) -> ExtractedReminder:
+        if (self.fire_at is None) == (self.cron is None):
+            msg = "reminders require exactly one of fire_at or cron"
+            raise ValueError(msg)
+        return self
+
+
 class ExtractionResult(StrictSchema):
-    """The model response: language, root events with one child level, and memory facts."""
+    """The model response: language, events, memory facts and reminder requests."""
 
     language: str
     events: Annotated[list[ExtractedEvent], Field(max_length=MAX_ROOT_EVENTS)]
     facts: Annotated[list[ExtractedFact], Field(max_length=MAX_FACTS_PER_MESSAGE)]
     finish_ongoing_at: datetime | None
+    reminders: Annotated[list[ExtractedReminder], Field(max_length=MAX_REMINDERS_PER_MESSAGE)]
+    reminder_error: str | None
 
     @field_validator("finish_ongoing_at")
     @classmethod
     def validate_finish_ongoing_at(cls, value: datetime | None) -> datetime | None:
         return _validate_naive_local_datetime(value)
+
+    @field_validator("reminder_error")
+    @classmethod
+    def validate_reminder_error(cls, value: str | None) -> str | None:
+        if value is not None and (not value.strip() or len(value) > MAX_REMINDER_ERROR_CHARS):
+            msg = "reminder errors must be non-empty short strings"
+            raise ValueError(msg)
+        return value
 
     @field_validator("language")
     @classmethod
@@ -234,7 +282,7 @@ def validate_extraction_payload(payload: object) -> ExtractionResult:
 EXTRACTION_JSON_SCHEMA: dict[str, object] = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["language", "events", "facts", "finish_ongoing_at"],
+    "required": ["language", "events", "facts", "finish_ongoing_at", "reminders", "reminder_error"],
     "properties": {
         "language": {"type": "string", "maxLength": 12},
         "events": {
@@ -248,8 +296,24 @@ EXTRACTION_JSON_SCHEMA: dict[str, object] = {
             "items": {"$ref": "#/$defs/fact"},
         },
         "finish_ongoing_at": {"type": ["string", "null"]},
+        "reminders": {
+            "type": "array",
+            "maxItems": MAX_REMINDERS_PER_MESSAGE,
+            "items": {"$ref": "#/$defs/reminder"},
+        },
+        "reminder_error": {"type": ["string", "null"], "maxLength": MAX_REMINDER_ERROR_CHARS},
     },
     "$defs": {
+        "reminder": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["body", "fire_at", "cron"],
+            "properties": {
+                "body": {"type": "string", "maxLength": MAX_REMINDER_BODY_CHARS},
+                "fire_at": {"type": ["string", "null"]},
+                "cron": {"type": ["string", "null"]},
+            },
+        },
         "fact": {
             "type": "object",
             "additionalProperties": False,

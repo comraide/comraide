@@ -12,27 +12,28 @@ AllowedUserIds = Annotated[frozenset[int], NoDecode]
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-    telegram_bot_token: str = Field(min_length=1)
-    allowed_user_ids: AllowedUserIds = frozenset()
-    database_url: str = Field(min_length=1)
-    timezone: str = Field(min_length=1)
-    openai_base_url: str = Field(min_length=1)
-    openai_api_key: str = Field(min_length=1)
-    openai_model: str = Field(min_length=1)
-    openai_structured_output: bool = True
-    openai_timeout_seconds: float = Field(default=20.0, gt=0, le=120)
-    openai_max_output_tokens: int = Field(default=800, ge=100, le=4000)
-    extraction_max_retries: int = Field(default=2, ge=0, le=5)
-    extraction_backoff_seconds: float = Field(default=0.5, ge=0, le=10)
-    polling_timeout_seconds: int = Field(default=30, ge=1, le=60)
-    polling_error_backoff_seconds: float = Field(default=2.0, ge=0.1, le=60)
-    max_reply_chars: int = Field(default=3500, ge=500, le=4000)
-    log_level: str = "INFO"
-    web_host: str = "127.0.0.1"
-    web_port: int = Field(default=8000, ge=1, le=65535)
-    web_session_secret: str | None = None
-    web_cookie_secure: bool = False
-    web_static_dir: str | None = None
+    telegram_bot_token:              str            = Field(min_length=1)
+    allowed_user_ids:                AllowedUserIds = frozenset()
+    database_url:                    str            = Field(min_length=1)
+    timezone:                        str            = Field(min_length=1)
+    openai_base_url:                 str            = Field(min_length=1)
+    openai_api_key:                  str            = Field(min_length=1)
+    openai_model:                    str            = Field(min_length=1)
+    openai_structured_output:        bool           = True
+    openai_timeout_seconds:          float          = Field(default=20.0, gt=0, le=120)
+    openai_max_output_tokens:        int            = Field(default=800, ge=100, le=4000)
+    extraction_max_retries:          int            = Field(default=2, ge=0, le=5)
+    extraction_backoff_seconds:      float          = Field(default=0.5, ge=0, le=10)
+    polling_timeout_seconds:         int            = Field(default=30, ge=1, le=60)
+    polling_error_backoff_seconds:   float          = Field(default=2.0, ge=0.1, le=60)
+    reminder_check_interval_seconds: float          = Field(default=30.0, ge=5, le=300)
+    max_reply_chars:                 int            = Field(default=3500, ge=500, le=4000)
+    log_level:                       str            = "INFO"
+    web_host:                        str            = "127.0.0.1"
+    web_port:                        int            = Field(default=8000, ge=1, le=65535)
+    web_session_secret:              str | None     = None
+    web_cookie_secure:               bool           = False
+    web_static_dir:                  str | None     = None
 
     @field_validator("allowed_user_ids", mode="before")
     @classmethod

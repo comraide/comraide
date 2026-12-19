@@ -34,11 +34,11 @@ def upgrade() -> None:
     op.create_table(
         "events",
         sa.Column("id", sa.BigInteger(), sa.Identity(always=True), primary_key=True),
-        sa.Column("chat_id", sa.BigInteger(), nullable=False),
-        sa.Column("telegram_message_id", sa.BigInteger(), nullable=False),
-        sa.Column("parent_id", sa.BigInteger(), nullable=True),
-        sa.Column("tags", postgresql.ARRAY(sa.Text()), nullable=False),
-        sa.Column("event_date", sa.Date(), nullable=False),
+        sa.Column("chat_id",             sa.BigInteger(),             nullable=False),
+        sa.Column("telegram_message_id", sa.BigInteger(),             nullable=False),
+        sa.Column("parent_id",           sa.BigInteger(),             nullable=True),
+        sa.Column("tags",                postgresql.ARRAY(sa.Text()), nullable=False),
+        sa.Column("event_date",          sa.Date(),                   nullable=False),
         sa.Column(
             "data",
             postgresql.JSONB(),
@@ -55,8 +55,8 @@ def upgrade() -> None:
         sa.CheckConstraint("jsonb_typeof(data) = 'object'", name="events_data_object_check"),
     )
     op.create_index("events_message_idx", "events", ["chat_id", "telegram_message_id"])
-    op.create_index("events_parent_idx", "events", ["parent_id"])
-    op.create_index("events_date_idx", "events", ["event_date"])
+    op.create_index("events_parent_idx",  "events", ["parent_id"])
+    op.create_index("events_date_idx",    "events", ["event_date"])
 
 
 def downgrade() -> None:

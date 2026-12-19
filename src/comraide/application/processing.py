@@ -10,12 +10,15 @@ from comraide.application.rendering import (
     confirmation_text,
     extraction_failure_text,
     no_event_text,
+    reminder_error_text,
+    reminder_lines,
 )
 from comraide.application.replies import ReplyService
 from comraide.domain.dates import local_reference_datetime, months_before
 from comraide.domain.extraction import (
     ExtractedChild,
     ExtractedEvent,
+    ExtractedReminder,
     ExtractionError,
     ExtractionInput,
 )
@@ -29,6 +32,7 @@ from comraide.domain.journal import (
 from comraide.domain.language import detected_fill_allowed, reply_locale
 from comraide.domain.memory import FactInput
 from comraide.domain.ports import EventExtractor, UnitOfWork
+from comraide.domain.reminders import ReminderInput, next_cron_occurrence
 from comraide.shared.i18n import supported_locales
 
 logger = logging.getLogger(__name__)
@@ -68,6 +72,32 @@ def _event_input(
         started_at=started_at,
         continues_ongoing=event.continues_ongoing,
         finish_label=event.finish_label,
+    )
+
+
+def _reminder_input(
+    reminder: ExtractedReminder,
+    reference_datetime: datetime,
+    timezone: str,
+) -> ReminderInput:
+    """Resolve one extracted reminder into persistence form.
+
+    One-shot wall times interpret in the user's timezone like ongoing instants.
+    Recurring schedules anchor their first occurrence strictly after the message
+    reference instant; occurrences missed while the message waited in the pending
+    backlog fire late exactly once, matching the scheduler's send-late rule.
+    """
+    if reminder.cron is not None:
+        first_fire = next_cron_occurrence(reminder.cron, reference_datetime, timezone)
+    elif reminder.fire_at is not None:
+        first_fire = _resolve_instant(reminder.fire_at, timezone)
+    else:
+        raise ValueError("validated reminders always carry one schedule variant")
+    return ReminderInput(
+        body=reminder.body,
+        cron=reminder.cron,
+        next_fire_at=first_fire,
+        timezone=timezone,
     )
 
 
@@ -164,6 +194,10 @@ class PendingProcessor:
             return
 
         events = [_event_input(event, reference_date, pending.timezone) for event in result.events]
+        reminder_inputs = [
+            _reminder_input(reminder, reference_datetime, pending.timezone)
+            for reminder in result.reminders
+        ]
         # Facts with duplicate names in one message: the later occurrence wins,
         # matching the sequential upsert ordering across messages.
         facts = list(
@@ -207,6 +241,14 @@ class PendingProcessor:
                 # Inside the conditional completion transaction: stale completions
                 # must never write memory.
                 await uow.memory.upsert_facts(user_id=pending.user_id, facts=facts)
+            # Reminders share the conditional completion transaction for the same
+            # reason: a superseded interpretation must never schedule notifications.
+            await uow.reminders.replace_for_message(
+                chat_id=pending.chat_id,
+                telegram_message_id=pending.telegram_message_id,
+                user_id=pending.user_id,
+                reminders=reminder_inputs,
+            )
             if detected_fill_allowed(result.language):
                 # English detection carries no information because English is the
                 # default anyway; other detected languages fill an empty preference.
@@ -217,10 +259,16 @@ class PendingProcessor:
             await uow.commit()
 
         locale = reply_locale(result.language, pending.locale, supported_locales())
-        if not events:
+        if result.reminder_error is not None:
+            text = reminder_error_text(locale, reason=result.reminder_error)
+        elif not events and not reminder_inputs:
             text = no_event_text(locale)
         else:
-            text = confirmation_text(events, pending.generation, locale=locale)
+            parts: list[str] = []
+            if events:
+                parts.append(confirmation_text(events, pending.generation, locale=locale))
+            parts.extend(reminder_lines(reminder_inputs, locale=locale))
+            text = "\n".join(parts)
         # The finish button rides on every confirmation while an activity is open,
         # so the user never has to scroll back to the opening message.
         open_since = reference_datetime - timedelta(hours=ONGOING_AUTO_FINISH_HOURS)

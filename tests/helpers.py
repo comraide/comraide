@@ -56,6 +56,8 @@ def events_result(
     language: str = "en",
     facts: list[dict[str, str]] | None = None,
     finish_ongoing_at: str | None = None,
+    reminders: list[dict[str, object]] | None = None,
+    reminder_error: str | None = None,
 ) -> ExtractionResult:
     return validate_extraction_payload(
         {
@@ -63,6 +65,8 @@ def events_result(
             "events": list(roots),
             "facts": facts or [],
             "finish_ongoing_at": finish_ongoing_at,
+            "reminders": reminders or [],
+            "reminder_error": reminder_error,
         }
     )
 
@@ -80,10 +84,20 @@ def event_result(
     )
 
 
+def one_shot_reminder(body: str, fire_at: str) -> dict[str, object]:
+    return {"body": body, "fire_at": fire_at, "cron": None}
+
+
+def cron_reminder(body: str, cron: str) -> dict[str, object]:
+    return {"body": body, "fire_at": None, "cron": cron}
+
+
 def no_event_result(
     language: str = "en",
     facts: list[dict[str, str]] | None = None,
     finish_ongoing_at: str | None = None,
+    reminders: list[dict[str, object]] | None = None,
+    reminder_error: str | None = None,
 ) -> ExtractionResult:
     return validate_extraction_payload(
         {
@@ -91,6 +105,8 @@ def no_event_result(
             "events": [],
             "facts": facts or [],
             "finish_ongoing_at": finish_ongoing_at,
+            "reminders": reminders or [],
+            "reminder_error": reminder_error,
         }
     )
 

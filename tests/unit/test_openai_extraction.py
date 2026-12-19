@@ -65,6 +65,8 @@ async def test_mocked_valid_response_validates_pipeline(monkeypatch: pytest.Monk
         "events": [valid_event_payload()],
         "facts": [],
         "finish_ongoing_at": None,
+        "reminders": [],
+        "reminder_error": None,
     }
     captured: dict[str, object] = {}
 
@@ -97,7 +99,14 @@ async def test_memory_facts_are_rendered_into_the_model_input(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     extractor = make_extractor()
-    payload = {"language": "en", "events": [], "facts": [], "finish_ongoing_at": None}
+    payload = {
+        "language": "en",
+        "events": [],
+        "facts": [],
+        "finish_ongoing_at": None,
+        "reminders": [],
+        "reminder_error": None,
+    }
     captured: dict[str, object] = {}
 
     async def fake_create(**kwargs: object) -> object:
@@ -127,7 +136,14 @@ async def test_russian_locale_selects_russian_extraction_prompt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     extractor = make_extractor()
-    payload = {"language": "en", "events": [], "facts": [], "finish_ongoing_at": None}
+    payload = {
+        "language": "en",
+        "events": [],
+        "facts": [],
+        "finish_ongoing_at": None,
+        "reminders": [],
+        "reminder_error": None,
+    }
     captured: dict[str, object] = {}
 
     async def fake_create(**kwargs: object) -> object:
@@ -156,6 +172,8 @@ async def test_invalid_model_output_is_rejected_without_fallback(
                     "events": [{"tags": ["BAD TAG"]}],
                     "facts": [],
                     "finish_ongoing_at": None,
+                    "reminders": [],
+                    "reminder_error": None,
                 }
             )
         )
@@ -234,7 +252,14 @@ async def test_json_object_mode_when_structured_output_disabled(
     async def fake_create(**kwargs: object) -> object:
         captured.update(kwargs)
         return completion_with_content(
-            json.dumps({"language": "en", "events": [], "facts": [], "finish_ongoing_at": None})
+            json.dumps({
+                "language": "en",
+                "events": [],
+                "facts": [],
+                "finish_ongoing_at": None,
+                "reminders": [],
+                "reminder_error": None,
+            })
         )
 
     monkeypatch.setattr(extractor._client.chat.completions, "create", fake_create)
@@ -254,6 +279,8 @@ async def test_llm_request_and_response_are_logged_at_debug(
         "events": [valid_event_payload()],
         "facts": [],
         "finish_ongoing_at": None,
+        "reminders": [],
+        "reminder_error": None,
     }
 
     async def fake_create(**kwargs: object) -> object:

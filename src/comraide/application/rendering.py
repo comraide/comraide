@@ -2,8 +2,10 @@
 
 from collections.abc import Mapping
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 from comraide.domain.journal import EventInput
+from comraide.domain.reminders import ReminderInput
 from comraide.shared.i18n import catalog_plural, catalog_text
 from comraide.shared.number_format import decimal_text
 
@@ -72,6 +74,35 @@ def confirmation_text(
                 )
             )
     return "\n".join(lines)
+
+
+def _fire_wall_time(reminder: ReminderInput) -> str:
+    return reminder.next_fire_at.astimezone(ZoneInfo(reminder.timezone)).strftime("%Y-%m-%d %H:%M")
+
+
+def reminder_lines(reminders: list[ReminderInput], *, locale: str) -> list[str]:
+    lines: list[str] = []
+    for reminder in reminders:
+        when = _fire_wall_time(reminder)
+        if reminder.cron is None:
+            lines.append(
+                catalog_text(locale, "confirmation.reminder_once", body=reminder.body, when=when)
+            )
+        else:
+            lines.append(
+                catalog_text(
+                    locale,
+                    "confirmation.reminder_repeating",
+                    body=reminder.body,
+                    when=when,
+                    cron=reminder.cron,
+                )
+            )
+    return lines
+
+
+def reminder_error_text(locale: str, *, reason: str) -> str:
+    return catalog_text(locale, "reminder.error", reason=reason)
 
 
 def no_event_text(locale: str) -> str:

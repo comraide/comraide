@@ -9,6 +9,7 @@ from comraide.application.commands import (
     command_response,
     language_display_name,
     language_prompt,
+    reminders_prompt,
 )
 from comraide.application.processing import PendingProcessor
 from comraide.application.replies import ReplyService
@@ -54,6 +55,9 @@ class JournalApplication:
         if callback.data.startswith("event:finish:"):
             await self._handle_finish_callback(callback)
             return
+        if callback.data.startswith("reminder:cancel:"):
+            await self._handle_reminder_cancel_callback(callback)
+            return
         if not callback.data.startswith("lang:"):
             return
         user_id = callback.user_id
@@ -91,6 +95,41 @@ class JournalApplication:
             )
         except TelegramSendError as exc:
             logger.warning("language callback interaction failed: %s: %s", type(exc).__name__, exc)
+
+    async def _handle_reminder_cancel_callback(self, callback: CallbackObservation) -> None:
+        try:
+            reminder_id = int(callback.data.removeprefix("reminder:cancel:"))
+        except ValueError:
+            return
+        async with self._uow_factory() as uow:
+            applied = await uow.reminders.cancel(
+                reminder_id=reminder_id,
+                user_id=callback.user_id,
+            )
+            stored = await uow.users.stored_language(user_id=callback.user_id)
+            await uow.commit()
+        locale = normalize_language_code(stored or callback.user_language_code)
+        key = "reminder.cancel.done" if applied else "reminder.cancel.already"
+        try:
+            await self._replies.answer_callback(
+                callback_query_id=callback.query_id,
+                text=catalog_text(locale, key),
+            )
+            refreshed = await self._refreshed_reminders_prompt(callback.user_id, locale)
+            await self._replies.edit_message(
+                chat_id=callback.chat_id,
+                message_id=callback.message_id,
+                text=refreshed.text,
+                keyboard=refreshed.keyboard,
+            )
+        except TelegramSendError as exc:
+            logger.warning(
+                "reminder cancel interaction failed: %s: %s", type(exc).__name__, exc
+            )
+
+    async def _refreshed_reminders_prompt(self, user_id: int, locale: str) -> CommandResponse:
+        async with self._uow_factory() as uow:
+            return await reminders_prompt(uow, user_id=user_id, locale=locale)
 
     async def _handle_finish_callback(self, callback: CallbackObservation) -> None:
         try:

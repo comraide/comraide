@@ -47,8 +47,9 @@ Now open `https://your-domain` in a browser to reach the admin interface, and op
 - Understands dates relative to when you wrote the message, in your timezone, and keeps measurements in your original units — `80 kg` stays kilograms, `5 miles` stays miles.
 - Tracks ongoing activities: a workout or a trip stays "open", follow-up messages attach to it, and it finishes when you tap the button, write that it ended, or after 8 hours.
 - Builds long-term memory: stable facts about you (`location`, `age`, `weight` or anything else) are stored with their last-updated time and given back to the AI as context.
+- Reminders: write `Remind me in 7 days to pay for the phone` or `Remind me on the 21st of every month to check the gas` and the bot messages you when the time comes. Recurring reminders never fire more often than every 5 minutes; `/reminders` lists your active reminders and lets you cancel them.
 - Answers in your language. English, Russian and Spanish are included; `/language` shows the choices.
-- Commands: `/list` shows recent records for a category and date range, `/stats` shows counts and totals, `/retry` re-queues a message whose analysis failed, `/help` explains usage.
+- Commands: `/list` shows recent records for a category and date range, `/stats` shows counts and totals, `/reminders` manages active reminders, `/retry` re-queues a message whose analysis failed, `/help` explains usage.
 - Supports several users on one installation, each seeing only their own data; access can be restricted to chosen Telegram user IDs.
 - A web admin interface (the `https` address above) lets you browse users and their full history with parsed events, and manage admin accounts.
 

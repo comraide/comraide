@@ -21,15 +21,15 @@ depends_on:    Sequence[str] | None = None
 def upgrade() -> None:
     op.add_column(
         "events",
-        sa.Column("started_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("started_at",    sa.DateTime(timezone=True),  nullable=True),
     )
     op.add_column(
         "events",
-        sa.Column("finished_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("finished_at",   sa.DateTime(timezone=True),  nullable=True),
     )
     op.add_column(
         "events",
-        sa.Column("finish_label", sa.String(length=64), nullable=True),
+        sa.Column("finish_label",  sa.String(length=64),        nullable=True),
     )
     op.create_check_constraint(
         "events_ongoing_shape_check",
