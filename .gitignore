@@ -1,4 +1,7 @@
 .env
+.env.*
+!.env.example
+!.env.dev.example
 .venv/
 .coverage
 coverage.xml

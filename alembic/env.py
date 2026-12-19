@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 from alembic import context
 from comraide.infrastructure.persistence.models import Base
 
-load_dotenv()
+load_dotenv(os.environ.get("COMRAIDE_ENV_FILE") or ".env")
 config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name, disable_existing_loggers=False)

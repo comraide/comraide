@@ -3,6 +3,9 @@ SHELL := /bin/sh
 COMRAIDE_TEST_DATABASE_URL ?= postgresql+psycopg://postgres@localhost:5432/comraide_test
 export COMRAIDE_TEST_DATABASE_URL
 
+COMRAIDE_ENV_FILE ?= .env.dev
+export COMRAIDE_ENV_FILE
+
 .PHONY: setup migrate test check security eval compose-config bot web dev-frontend dev
 
 setup:

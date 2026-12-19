@@ -1,3 +1,4 @@
+import os
 from functools import lru_cache
 from typing import Annotated
 from urllib.parse import urlsplit
@@ -101,4 +102,4 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    return Settings(_env_file=os.environ.get("COMRAIDE_ENV_FILE", ".env"))

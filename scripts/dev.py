@@ -1,7 +1,7 @@
 """Run bot, web API and frontend dev server in parallel for local development.
 
 Ctrl+C stops all three; if any process exits, the rest are shut down too.
-Requires: make setup, local PostgreSQL, configured .env.
+Requires: make setup, local PostgreSQL, configured .env.dev.
 """
 
 import signal

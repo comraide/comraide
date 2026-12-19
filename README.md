@@ -73,9 +73,11 @@ You need Python 3.15, uv, PostgreSQL 18 and Node.js 24. Clone the repository, th
 
 ```sh
 make setup
-cp .env.example .env   # fill in every value; each one is documented in the file's comments
+cp .env.dev.example .env.dev   # fill in every value; each one is documented in the file's comments
 make dev
 ```
+
+Configuration is split by environment: `.env.dev` configures everything that runs directly on your machine (the Makefile tooling picks it up automatically), while `.env` is the deployment file read by Docker Compose — copy `.env.example` to `.env` only when you want to run the containerized stack.
 
 `make dev` applies migrations and runs the bot, the web API and the frontend dev server in parallel; open `http://localhost:5173`. Tests use fake Telegram and AI transports, so development and CI never need real keys or paid requests.
 
@@ -87,7 +89,7 @@ make dev
 | `make check` | lint, strict types, tests with coverage, migration drift check |
 | `make security` | dependency and secret scanning |
 | `make eval` | opt-in live-model evaluation (may make paid requests) |
-| `docker compose up --build` | run the full stack locally with Docker |
+| `docker compose up --build` | run the full stack locally with Docker (uses the deployment-style `.env`, not `.env.dev`) |
 | `cd frontend && npm run dev` | frontend dev server only |
 | `cd frontend && npm run typecheck` | TypeScript strict typecheck |
 | `cd frontend && npm test` | frontend component tests |

@@ -19,7 +19,7 @@ def install_mock_commands(
     docker = bin_dir / "docker"
     docker.write_text(
         f"""#!/usr/bin/env bash
-printf '%s | COMPOSE_DATABASE_URL=%s\n' "$*" "${{COMPOSE_DATABASE_URL-}}" >> "$DOCKER_MOCK_LOG"
+printf '%s | DATABASE_URL=%s\n' "$*" "${{DATABASE_URL-}}" >> "$DOCKER_MOCK_LOG"
 if [[ $* == 'compose version' ]]; then
     echo 'Docker Compose version test'
 elif [[ $* == 'compose version --short' ]]; then
@@ -65,6 +65,7 @@ def run_deploy(
         {
             "APP_IMAGE": "example/app:test",
             "COMRAIDE_DEPLOY_FORCE_STDIN": "1",
+            "DATABASE_URL": "postgresql+psycopg://leak:leak@shell-leak:5432/leak",
             "DOCKER_MOCK_LOG": str(docker_log),
             "DOCKER_MOCK_PS": str(running_file),
             "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
@@ -115,7 +116,22 @@ WEB_SESSION_SECRET="secret"
 WEB_COOKIE_SECURE=true
 WEB_DOMAIN="comraide.example.com"
 TRAEFIK_ACME_EMAIL="ops@example.com"
-COMPOSE_DATABASE_URL="postgresql+psycopg://user:pass@external.example.com:5432/comraide"
+COMPOSE_PROFILES=tls
+"""
+
+
+def existing_compose_env() -> str:
+    return """TELEGRAM_BOT_TOKEN="token"
+POSTGRES_PASSWORD="notusednotused"
+TIMEZONE="UTC"
+OPENAI_BASE_URL="https://api.openai.com/v1"
+OPENAI_API_KEY="key"
+OPENAI_MODEL="model"
+WEB_SESSION_SECRET="secret"
+WEB_COOKIE_SECURE=true
+WEB_DOMAIN="comraide.example.com"
+TRAEFIK_ACME_EMAIL="ops@example.com"
+COMPOSE_PROFILES=compose-db,tls
 """
 
 
@@ -129,19 +145,17 @@ def test_deploy_downloads_compose_creates_env_and_starts_fresh_stack(tmp_path: P
     assert 'WEB_COOKIE_SECURE=true' in env_text
     assert 'WEB_DOMAIN="comraide.example.com"' in env_text
     assert 'COMPOSE_PROFILES=compose-db,tls' in env_text
-    assert 'COMPOSE_DATABASE_URL=' in env_text
+    assert "DATABASE_URL" not in env_text
 
     password_match = re.search(r'^POSTGRES_PASSWORD="([0-9a-f]{40})"$', env_text, re.MULTILINE)
     assert password_match is not None
-    password = password_match.group(1)
-    assert f'DATABASE_URL="postgresql+psycopg://comraide:{password}@db:5432/comraide"' in env_text
 
     compose_prefix = "compose --profile tls --profile compose-db"
-    assert "pull example/app:test | COMPOSE_DATABASE_URL=" in commands
-    assert f"{compose_prefix} run --rm migrate | COMPOSE_DATABASE_URL=" in commands
+    assert "pull example/app:test | DATABASE_URL=" in commands
+    assert f"{compose_prefix} run --rm migrate | DATABASE_URL=" in commands
     up_command = f"{compose_prefix} up --detach --no-build --no-deps bot web"
-    assert f"{up_command} | COMPOSE_DATABASE_URL=" in commands
-    assert f"{compose_prefix} up --detach --no-build traefik | COMPOSE_DATABASE_URL=" in commands
+    assert f"{up_command} | DATABASE_URL=" in commands
+    assert f"{compose_prefix} up --detach --no-build traefik | DATABASE_URL=" in commands
     assert not any("--force-recreate" in command for command in commands)
 
 
@@ -154,27 +168,23 @@ def test_deploy_external_database_restarts_running_application(tmp_path: Path) -
     assert "Running application containers detected" in result.stdout
     assert "Start PostgreSQL" not in result.stderr
     compose_prefix = "compose --profile tls"
-    migrate_command = f"{compose_prefix} run --rm --no-deps migrate | COMPOSE_DATABASE_URL="
+    migrate_command = f"{compose_prefix} run --rm --no-deps migrate | DATABASE_URL="
     up_flags = "up --detach --no-build --no-deps --force-recreate"
-    restart_command = f"{compose_prefix} {up_flags} bot web | COMPOSE_DATABASE_URL="
+    restart_command = f"{compose_prefix} {up_flags} bot web | DATABASE_URL="
     assert migrate_command in commands
     assert restart_command in commands
     assert not any(command.startswith("compose --profile tls pull db") for command in commands)
 
 
 def test_deploy_existing_compose_env_does_not_ask_database_question(tmp_path: Path) -> None:
-    compose_env = existing_env().replace(
-        'COMPOSE_DATABASE_URL="postgresql+psycopg://user:pass@external.example.com:5432/comraide"\n',
-        "",
-    )
-    (tmp_path / ".env").write_text(compose_env)
+    (tmp_path / ".env").write_text(existing_compose_env())
 
     result, commands = run_deploy(tmp_path, "u\n")
 
     assert result.returncode == 0, result.stderr
     assert "Start PostgreSQL" not in result.stderr
     compose_prefix = "compose --profile tls --profile compose-db"
-    assert f"{compose_prefix} run --rm migrate | COMPOSE_DATABASE_URL=" in commands
+    assert f"{compose_prefix} run --rm migrate | DATABASE_URL=" in commands
     assert not any("--no-deps migrate" in command for command in commands)
     assert any(command.startswith(f"{compose_prefix} pull db") for command in commands)
 
@@ -195,7 +205,6 @@ def test_deploy_overwrites_env_after_confirmation(tmp_path: Path) -> None:
     env_text = (tmp_path / ".env").read_text()
     assert 'TELEGRAM_BOT_TOKEN="secret-token"' in env_text
     assert f'DATABASE_URL="{database_url}"' in env_text
-    assert f'COMPOSE_DATABASE_URL="{database_url}"' in env_text
     assert "\nCOMPOSE_PROFILES=tls\n" in env_text
     assert "Wrote a new .env; previous copy is" in result.stdout
 

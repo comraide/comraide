@@ -191,7 +191,6 @@ write_env_file() {
     local web_domain=${11}
     local traefik_acme_email=${12}
     local compose_profiles=${13}
-    local compose_database_url=${14}
     local temporary
 
     temporary=$(mktemp .env.write.XXXXXX)
@@ -200,7 +199,9 @@ write_env_file() {
         {
             printf 'TELEGRAM_BOT_TOKEN=%s\n' "$(dotenv_quote "$telegram_bot_token")"
             printf 'ALLOWED_USER_IDS=%s\n' "$(dotenv_quote "$allowed_user_ids")"
-            printf 'DATABASE_URL=%s\n' "$(dotenv_quote "$database_url")"
+            if [[ -n $database_url ]]; then
+                printf 'DATABASE_URL=%s\n' "$(dotenv_quote "$database_url")"
+            fi
             printf 'POSTGRES_PASSWORD=%s\n' "$(dotenv_quote "$postgres_password")"
             printf 'TIMEZONE=%s\n' "$(dotenv_quote "$timezone")"
             printf 'OPENAI_BASE_URL=%s\n' "$(dotenv_quote "$openai_base_url")"
@@ -220,7 +221,6 @@ write_env_file() {
             printf 'WEB_DOMAIN=%s\n' "$(dotenv_quote "$web_domain")"
             printf 'TRAEFIK_ACME_EMAIL=%s\n' "$(dotenv_quote "$traefik_acme_email")"
             printf 'COMPOSE_PROFILES=%s\n' "$compose_profiles"
-            printf 'COMPOSE_DATABASE_URL=%s\n' "$(dotenv_quote "$compose_database_url")"
             printf 'APP_IMAGE=%s\n' "$(dotenv_quote "$APP_IMAGE")"
         } > "$temporary"
     )
@@ -233,7 +233,7 @@ collect_new_env() {
     local external_database_url=${2-}
     local telegram_bot_token allowed_user_ids postgres_password database_url timezone
     local openai_base_url openai_api_key openai_model structured_output
-    local web_session_secret web_domain traefik_acme_email compose_profiles compose_database_url
+    local web_session_secret web_domain traefik_acme_email compose_profiles
 
     telegram_bot_token=$(prompt_secret 'Telegram bot token')
     require_nonempty "$telegram_bot_token" 'Telegram bot token'
@@ -244,17 +244,15 @@ collect_new_env() {
 
     if [[ $database_mode == compose ]]; then
         compose_profiles=compose-db,tls
-        compose_database_url=
+        database_url=
         postgres_password=$(prompt_secret 'PostgreSQL password using letters and digits; leave empty to generate one')
         if [[ -z $postgres_password ]]; then
             postgres_password=$(random_token 40)
             info 'Generated a random PostgreSQL password.'
         fi
         [[ $postgres_password =~ ^[A-Za-z0-9]{12,}$ ]] || fail 'POSTGRES_PASSWORD must contain at least 12 letters or digits'
-        database_url="postgresql+psycopg://comraide:${postgres_password}@db:5432/comraide"
     else
         compose_profiles=tls
-        compose_database_url=$external_database_url
         postgres_password=$(random_token 40)
         database_url=$external_database_url
     fi
@@ -297,8 +295,7 @@ collect_new_env() {
         "$web_session_secret" \
         "$web_domain" \
         "$traefik_acme_email" \
-        "$compose_profiles" \
-        "$compose_database_url"
+        "$compose_profiles"
 }
 
 validate_existing_env() {
@@ -307,7 +304,6 @@ validate_existing_env() {
 
     for key in \
         TELEGRAM_BOT_TOKEN \
-        DATABASE_URL \
         TIMEZONE \
         OPENAI_BASE_URL \
         OPENAI_API_KEY \
@@ -319,7 +315,6 @@ validate_existing_env() {
         validate_not_placeholder "$value" "$key"
     done
 
-    validate_database_url "$(require_env_value DATABASE_URL)"
     validate_domain "$(require_env_value WEB_DOMAIN)"
     validate_email "$(require_env_value TRAEFIK_ACME_EMAIL)"
 
@@ -331,7 +326,7 @@ validate_existing_env() {
         validate_not_placeholder "$value" 'POSTGRES_PASSWORD'
         [[ $value =~ ^[A-Za-z0-9]{12,}$ ]] || fail 'POSTGRES_PASSWORD must contain at least 12 letters or digits'
     else
-        validate_database_url "$(require_env_value COMPOSE_DATABASE_URL)"
+        validate_database_url "$(require_env_value DATABASE_URL)"
     fi
 }
 
@@ -347,25 +342,20 @@ ask_database_mode() {
 }
 
 derive_database_mode_from_env() {
-    local value
-
-    value=$(env_value COMPOSE_DATABASE_URL || true)
-    if [[ -n $value ]]; then
-        printf 'external'
-    else
-        printf 'compose'
-    fi
-}
-
-prepare_external_mode_from_env() {
     local profiles
 
     profiles=$(env_value COMPOSE_PROFILES || true)
     case ",${profiles}," in
         *,compose-db,*)
-            fail 'COMPOSE_DATABASE_URL is set but COMPOSE_PROFILES contains compose-db; remove compose-db or empty COMPOSE_DATABASE_URL'
+            printf 'compose'
+            ;;
+        *)
+            printf 'external'
             ;;
     esac
+}
+
+prepare_external_mode_from_env() {
     if [[ -z $(env_value POSTGRES_PASSWORD || true) ]]; then
         POSTGRES_PASSWORD=$(random_token 40)
         export POSTGRES_PASSWORD
@@ -380,7 +370,7 @@ app_is_running() {
 }
 
 main() {
-    unset COMPOSE_DATABASE_URL
+    unset DATABASE_URL
     local overwrite_choice env_backup was_running=false compose_version
 
     tty_readable=false
