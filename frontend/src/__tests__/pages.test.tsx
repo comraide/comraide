@@ -91,6 +91,22 @@ describe('UserDetailPage', () => {
       { name: 'age', value: '35', updated_at: '2026-01-01T12:00:00Z' },
       { name: 'location', value: 'Mexico', updated_at: '2026-01-02T12:00:00Z' },
     ];
+    const remindersPayload = [
+      {
+        id: 3,
+        body: 'pay for the phone',
+        cron: null,
+        next_fire_at: '2026-01-08T12:00:00Z',
+        timezone: 'UTC',
+      },
+      {
+        id: 4,
+        body: 'check the gas',
+        cron: '0 9 21 * *',
+        next_fire_at: '2026-01-21T09:00:00Z',
+        timezone: 'UTC',
+      },
+    ];
     const fetchMock = vi.spyOn(globalThis, 'fetch');
     fetchMock.mockImplementation((input) => {
       const url = String(input);
@@ -99,6 +115,9 @@ describe('UserDetailPage', () => {
       }
       if (url === '/api/telegram-users/42/facts') {
         return Promise.resolve(jsonResponse(factsPayload));
+      }
+      if (url === '/api/telegram-users/42/reminders') {
+        return Promise.resolve(jsonResponse(remindersPayload));
       }
       return Promise.resolve(jsonResponse(pagePayload));
     });
@@ -121,6 +140,13 @@ describe('UserDetailPage', () => {
     expect(memoryPanel).toHaveTextContent('Mexico');
     expect(memoryPanel).toHaveTextContent('age');
     expect(memoryPanel).toHaveTextContent('35');
+
+    // the reminders panel lists active reminders with their recurrence shape
+    const remindersPanel = await screen.findByLabelText('reminders');
+    expect(remindersPanel).toHaveTextContent('pay for the phone');
+    expect(remindersPanel).toHaveTextContent('once');
+    expect(remindersPanel).toHaveTextContent('check the gas');
+    expect(remindersPanel).toHaveTextContent('repeats · 0 9 21 * *');
 
     // events are hidden by default behind the toggle button
     expect(screen.queryByText('reps')).not.toBeInTheDocument();
@@ -170,6 +196,9 @@ describe('UserDetailPage', () => {
         return Promise.resolve(jsonResponse(adminPayload));
       }
       if (url === '/api/telegram-users/42/facts') {
+        return Promise.resolve(jsonResponse([]));
+      }
+      if (url === '/api/telegram-users/42/reminders') {
         return Promise.resolve(jsonResponse([]));
       }
       return Promise.resolve(jsonResponse(pagePayload));
@@ -232,6 +261,9 @@ describe('UserDetailPage', () => {
         return Promise.resolve(jsonResponse(adminPayload));
       }
       if (url === '/api/telegram-users/42/facts') {
+        return Promise.resolve(jsonResponse([]));
+      }
+      if (url === '/api/telegram-users/42/reminders') {
         return Promise.resolve(jsonResponse([]));
       }
       return Promise.resolve(jsonResponse(pagePayload));

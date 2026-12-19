@@ -55,6 +55,14 @@ export interface UserFact {
   updated_at: string;
 }
 
+export interface UserReminder {
+  id: number;
+  body: string;
+  cron: string | null;
+  next_fire_at: string;
+  timezone: string;
+}
+
 export interface EventEntry {
   id: number;
   parent_id: number | null;
@@ -97,6 +105,8 @@ export const api = {
   listTelegramUsers: () => request<TelegramUser[]>('/api/telegram-users'),
   listUserFacts: (userId: number) =>
     request<UserFact[]>(`/api/telegram-users/${userId}/facts`),
+  listUserReminders: (userId: number) =>
+    request<UserReminder[]>(`/api/telegram-users/${userId}/reminders`),
   listUserMessages: (userId: number, page: number) =>
     request<MessagePage>(`/api/telegram-users/${userId}/messages?page=${page}`),
 };

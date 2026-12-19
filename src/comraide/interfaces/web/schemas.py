@@ -55,6 +55,16 @@ class FactOut(BaseModel):
     updated_at: datetime
 
 
+class ReminderOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: int
+    body: str
+    cron: str | None
+    next_fire_at: datetime
+    timezone: str
+
+
 class EventOut(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

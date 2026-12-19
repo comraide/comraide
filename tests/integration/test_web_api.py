@@ -10,6 +10,7 @@ from comraide.infrastructure.persistence.models import (
     AdminRow,
     EventRow,
     MessageRow,
+    ReminderRow,
     UserFactRow,
     UserRow,
 )
@@ -276,6 +277,68 @@ async def test_user_facts_endpoint_returns_memory(client, session_factory) -> No
 
     client.post("/api/auth/logout")
     unauthenticated = client.get("/api/telegram-users/42/facts")
+    assert unauthenticated.status_code == 401
+
+
+async def test_user_reminders_endpoint_returns_active_reminders(client, session_factory) -> None:
+    await seed_admin(session_factory)
+    await seed_user_with_messages(session_factory, user_id=42, message_count=2)
+    fire = datetime(2026, 1, 2, 12, 0, tzinfo=UTC)
+    async with session_factory() as session:
+        session.add(
+            ReminderRow(
+                chat_id=42,
+                telegram_message_id=1,
+                user_id=42,
+                body="pay for the phone",
+                cron=None,
+                next_fire_at=fire,
+                timezone="UTC",
+                status="active",
+            )
+        )
+        session.add(
+            ReminderRow(
+                chat_id=42,
+                telegram_message_id=2,
+                user_id=42,
+                body="check the gas",
+                cron="0 9 21 * *",
+                next_fire_at=fire.replace(hour=9),
+                timezone="UTC",
+                status="active",
+            )
+        )
+        session.add(
+            ReminderRow(
+                chat_id=42,
+                telegram_message_id=2,
+                user_id=42,
+                body="cancelled one",
+                cron=None,
+                next_fire_at=fire,
+                timezone="UTC",
+                status="cancelled",
+            )
+        )
+        await session.commit()
+    login(client)
+
+    response = client.get("/api/telegram-users/42/reminders")
+    assert response.status_code == 200
+    reminders = response.json()
+    assert [(reminder["body"], reminder["cron"]) for reminder in reminders] == [
+        ("check the gas", "0 9 21 * *"),
+        ("pay for the phone", None),
+    ]
+    assert all(reminder["next_fire_at"] for reminder in reminders)
+    assert all(reminder["timezone"] == "UTC" for reminder in reminders)
+
+    unknown = client.get("/api/telegram-users/999/reminders")
+    assert unknown.status_code == 404
+
+    client.post("/api/auth/logout")
+    unauthenticated = client.get("/api/telegram-users/42/reminders")
     assert unauthenticated.status_code == 401
 
 

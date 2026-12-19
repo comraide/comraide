@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
-import type { EventEntry, MessagePage, UserFact } from '../api';
+import type { EventEntry, MessagePage, UserFact, UserReminder } from '../api';
 
 function EventView({ event }: { event: EventEntry }) {
   const entries = Object.entries(event.data);
@@ -135,6 +135,50 @@ function MessageItem({
   );
 }
 
+function RemindersPanel({ reminders }: { reminders: UserReminder[] | null }) {
+  return (
+    <section
+      aria-label="reminders"
+      className="rounded border border-slate-800 bg-slate-900 px-4 py-3"
+    >
+      <h2 className="text-sm font-semibold text-slate-200">Active reminders</h2>
+      {reminders === null ? (
+        <p className="mt-2 text-sm text-slate-500">Loading…</p>
+      ) : reminders.length === 0 ? (
+        <p className="mt-2 text-sm text-slate-500">No active reminders.</p>
+      ) : (
+        <ul className="mt-2 space-y-2">
+          {reminders.map((reminder) => (
+            <li
+              key={reminder.id}
+              className="rounded bg-slate-950/60 px-3 py-2 border border-slate-800/60"
+            >
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-xs text-slate-500">
+                  {new Date(reminder.next_fire_at).toLocaleString()}
+                </span>
+                {reminder.cron !== null ? (
+                  <span
+                    className="rounded bg-amber-900/60 px-1.5 py-0.5 text-xs text-amber-200"
+                    title={`cron: ${reminder.cron}`}
+                  >
+                    repeats · {reminder.cron}
+                  </span>
+                ) : (
+                  <span className="rounded bg-slate-800 px-1.5 py-0.5 text-xs text-slate-400">
+                    once
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 text-sm text-slate-100">{reminder.body}</p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 function MemoryPanel({ facts }: { facts: UserFact[] | null }) {
   return (
     <section
@@ -177,6 +221,7 @@ export function UserDetailPage() {
   const page = Math.max(1, Number(searchParams.get('page') ?? '1') || 1);
   const [data, setData] = useState<MessagePage | null>(null);
   const [facts, setFacts] = useState<UserFact[] | null>(null);
+  const [reminders, setReminders] = useState<UserReminder[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -185,6 +230,11 @@ export function UserDetailPage() {
       .listUserFacts(userId)
       .then(setFacts)
       .catch(() => setFacts([]));
+    setReminders(null);
+    api
+      .listUserReminders(userId)
+      .then(setReminders)
+      .catch(() => setReminders([]));
   }, [userId]);
 
   useEffect(() => {
@@ -223,7 +273,8 @@ export function UserDetailPage() {
         </Link>
       </div>
       <div className="flex flex-col gap-6 lg:flex-row">
-        <div className="lg:w-1/2 lg:shrink-0">
+        <div className="lg:w-1/2 lg:shrink-0 space-y-6">
+          <RemindersPanel reminders={reminders} />
           <MemoryPanel facts={facts} />
         </div>
         <div className="lg:w-1/2">

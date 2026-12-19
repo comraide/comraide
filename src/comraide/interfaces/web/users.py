@@ -13,12 +13,14 @@ from comraide.interfaces.web.schemas import (
     FactOut,
     MessageOut,
     MessagePageOut,
+    ReminderOut,
     TelegramUserOut,
 )
 
 router = APIRouter(prefix="/api/telegram-users", tags=["telegram-users"])
 
 MESSAGES_PER_PAGE = 20
+REMINDERS_LIST_LIMIT = 100
 
 
 @router.get("")
@@ -45,6 +47,29 @@ async def list_user_facts(user_id: int, admin: AdminDep, state: StateDep) -> lis
             )
         facts = await uow.memory.list_facts(user_id=user_id)
     return [FactOut(name=fact.name, value=fact.value, updated_at=fact.updated_at) for fact in facts]
+
+
+@router.get("/{user_id}/reminders")
+async def list_user_reminders(user_id: int, admin: AdminDep, state: StateDep) -> list[ReminderOut]:
+    async with state.uow_factory() as uow:
+        if not await uow.reporting.user_exists(user_id=user_id):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="telegram user not found",
+            )
+        reminders, _total = await uow.reminders.list_active(
+            user_id=user_id, limit=REMINDERS_LIST_LIMIT
+        )
+    return [
+        ReminderOut(
+            id=reminder.id,
+            body=reminder.body,
+            cron=reminder.cron,
+            next_fire_at=reminder.next_fire_at,
+            timezone=reminder.timezone,
+        )
+        for reminder in reminders
+    ]
 
 
 @router.get("/{user_id}/messages")
