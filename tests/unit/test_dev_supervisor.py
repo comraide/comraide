@@ -17,7 +17,7 @@ def test_supervise_terminates_all_children_on_sigterm() -> None:
 import sys
 sys.path.insert(0, 'scripts')
 from dev import supervise
-sys.exit(supervise([['sleep', '300'], ['sleep', '300']], ['a', 'b']))
+sys.exit(supervise([['sleep', '300'], ['sleep', '300']], ['a', 'b'], [None, None]))
 """
     process = subprocess.Popen([sys.executable, "-c", driver], cwd=ROOT)
     try:
@@ -57,7 +57,7 @@ def test_supervise_tears_down_siblings_when_one_child_exits() -> None:
 import sys
 sys.path.insert(0, 'scripts')
 from dev import supervise
-sys.exit(supervise([['sleep', '0.2'], ['sleep', '300']], ['short', 'long']))
+sys.exit(supervise([['sleep', '0.2'], ['sleep', '300']], ['short', 'long'], [None, None]))
 """
     process = subprocess.Popen([sys.executable, "-c", driver], cwd=ROOT)
     try:

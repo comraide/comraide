@@ -1,10 +1,10 @@
 from datetime import date
 from decimal import Decimal
 
-from comraide.application.rendering import confirmation_text, summarize_data
-from comraide.application.reporting import format_list, format_stats
-from comraide.domain.journal import EventChildInput, EventInput
-from comraide.domain.reporting import KeySum, ListedEvent, StatsSummary
+from comraide.core.application.rendering import confirmation_text, summarize_data
+from comraide.core.application.reporting import format_list, format_stats
+from comraide.core.domain.journal import EventChildInput, EventInput
+from comraide.core.domain.reporting import KeySum, ListedEvent, StatsSummary
 from tests.helpers import utc_datetime
 
 
@@ -120,7 +120,7 @@ def test_format_list_renders_and_truncates() -> None:
         ListedEvent(
             event_date=date(2026, 1, 2),
             sent_at=utc_datetime(2026, 1, 2),
-            telegram_message_id=5,
+            message_external_id=5,
             body="Ran 5 km",
         )
     ]

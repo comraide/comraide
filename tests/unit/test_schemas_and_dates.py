@@ -2,8 +2,8 @@ from datetime import UTC, date, datetime
 
 import pytest
 
-from comraide.domain.dates import ensure_aware_utc, local_reference_datetime, months_before
-from comraide.domain.extraction import (
+from comraide.core.domain.dates import ensure_aware_utc, local_reference_datetime, months_before
+from comraide.core.domain.extraction import (
     MAX_CHILD_EVENTS,
     MAX_TAGS_PER_EVENT,
     ExtractionValidationError,

@@ -8,23 +8,27 @@ Build one self-hosted Python application and one PostgreSQL database. Run one bo
 
 Use one async OpenAI-compatible client with configurable base URL, model and credentials. Keep the extraction function injectable. A local compatible endpoint must be possible. Never silently fall back to another provider. Keep the provider call behind a small typed function. No autonomous agent loop, arbitrary tools or SQL generation.
 
-The web admin interface uses FastAPI with signed-cookie sessions (itsdangerous, argon2id password hashes), a Vite+React+TypeScript+Tailwind frontend under `frontend/`, and serves the production build as static files from the same process. Admin authentication for the browser UI and the future Telegram mini-app user authentication are deliberately separate mechanisms; do not merge them. Web endpoints must stay read-only with respect to journal data - admin account management is the only write surface. All new npm dependencies must be pinned exactly and published at least 7 days before adoption, same as Python dependencies.
+The web admin interface uses FastAPI with signed-cookie sessions (itsdangerous, argon2id password hashes), a Vite+React+TypeScript+Tailwind frontend under `admin-ui/`, and serves the production build as static files from the same process. Admin authentication for the browser UI and the future Telegram mini-app user authentication are deliberately separate mechanisms; do not merge them. Web endpoints must stay read-only with respect to journal data - admin account management is the only write surface. All new npm dependencies must be pinned exactly and published at least 7 days before adoption, same as Python dependencies.
 
 ## Architecture: domain-driven design
 
 The codebase is architected according to domain-driven design as one bounded context (journaling) in a hexagonal ports-and-adapters arrangement. All new code must follow this architecture; do not reintroduce flat cross-layer modules.
 
-The package layout under `src/comraide/`:
+The package layout under `src/comraide/` mirrors the planned future separation into independent components (core library, storage adapter, telegram shell, admin shell, user shell). The boundaries are mechanically enforced by import-linter contracts wired into `make check`; never weaken a contract to silence a violation.
 
-| Package | Layer | Rules |
+| Package | Component | Rules |
 |---|---|---|
-| `domain/` | Domain core | Pure Python value objects, enumerations, domain rules and the port protocols (`ports.py`). No imports of SQLAlchemy, aiogram, FastAPI, openai or any infrastructure. Repository, sender, extractor and unit-of-work protocols are defined here and nowhere else. |
-| `application/` | Application services | Use-case services (update intake, pending extraction pipeline, commands, replies, report rendering). Depend only on `domain/` and `shared/`; never import infrastructure or interface packages. Persistence access goes exclusively through the unit-of-work and repository ports. |
-| `infrastructure/` | Adapters | Implementations of the domain ports: `persistence/` (SQLAlchemy row models in `models.py`, engine/session in `database.py`, repository implementations and `SqlUnitOfWork` in `repositories.py`), `llm.py` (OpenAI-compatible extraction client), `telegram.py` (aiogram sender), `security.py` (argon2, sessions). SQLAlchemy rows are the persistence-mapped form of the entities and never cross the port boundary; repositories translate rows into domain value objects. |
-| `interfaces/` | Input adapters | Everything that drives the application: `telegram/` (polling loop, composition root, translation of raw aiogram updates into domain observations), `web/` (FastAPI admin interface), `cli/` (operator commands). Interfaces translate external representations into domain inputs and invoke application services; they contain no business rules. |
-| `shared/` | Shared kernel | Cross-cutting primitives used by several layers: configuration, i18n catalogs and lookup, logging format, number formatting. Shared-kernel modules must stay small, stable and free of layer-specific concerns. |
+| `core/domain/` | Domain core | Pure Python value objects, enumerations, domain rules and the port protocols (`ports.py`). No imports of SQLAlchemy, aiogram, FastAPI, openai or any infrastructure. Repository, sender, extractor and unit-of-work protocols are defined here and nowhere else. All types are channel-generic: intake and delivery speak in channel type plus channel-external identifiers, never in Telegram-shaped terms; downstream processing keys messages by their surrogate identity. |
+| `core/application/` | Application services | Use-case services (update intake, pending extraction pipeline, commands, replies, report rendering). Depend only on `core/domain/` and `core/shared/`; never import adapter or shell packages. Persistence access goes exclusively through the unit-of-work and repository ports. |
+| `core/shared/` | Shared kernel | Cross-cutting primitives used by several layers: the composable settings mixin groups, i18n catalogs and lookup, logging format, number formatting, session and password cryptography. Shared-kernel modules must stay small, stable and free of layer-specific concerns. |
+| `storage/` | Storage adapter | The SQLAlchemy persistence implementation of the repository ports: row models in `models.py`, engine/session in `database.py`, repository implementations and the unit of work in `repositories.py`. Depends only on core. SQLAlchemy rows never cross the port boundary; repositories translate rows into domain value objects. This package is the seam a future alternative storage implementation (for example local encrypted synchronized files) must reimplement. |
+| `intelligence/` | Extraction adapter | The OpenAI-compatible client implementing the extraction port. Depends only on core. |
+| `telegram/` | Telegram shell | Everything Telegram-specific: the aiogram sender adapter (`sender.py`), translation of raw aiogram updates into channel-generic domain observations (`translation.py`), the polling loop and the bot composition root (`polling.py`). Telegram-native filtering (private chat, allowlist, update ids) lives here and never leaks into core. May wire core, storage and intelligence in its composition root. |
+| `admin/` | Admin shell | The owner-facing FastAPI application plus its settings class. Never imports the telegram, intelligence or sibling shell packages. |
+| `userweb/` | User shell | The user-facing FastAPI application, including Telegram Login verification, plus its settings class. Never imports the telegram, intelligence or sibling shell packages. |
+| `cli/` | Operator shell | Operator commands (admin account creation). Never imports the telegram, intelligence or sibling shell packages. |
 
-Dependency direction is strictly inward: interfaces and infrastructure may depend on application and domain; application depends only on domain and shared; domain depends on nothing outside itself and shared. The composition root in `interfaces/telegram/polling.py` (and the web app factory) is the only place adapters are wired to ports. Keep pure validation and domain rules independently testable. Introduce no message buses, Redis, separate workers, plugin frameworks or additional bounded-context splits without an explicit user decision. Add a dependency only for a concrete need.
+Dependency direction is strictly inward: shells and adapters may depend on core; core depends on nothing outside itself. The composition roots (`telegram/polling.py` and the web app factories) are the only places adapters are wired to ports. Each shell composes and validates its own settings class from the mixin groups in `core/shared/config.py` — the admin shell must start without extraction credentials and the bot without web-server configuration — while all classes read the same environment namespace so deployment variable names stay unified. Keep pure validation and domain rules independently testable. Introduce no message buses, Redis, separate workers, plugin frameworks or additional bounded-context splits without an explicit user decision. Add a dependency only for a concrete need.
 
 ## Source readability formatting
 
@@ -52,14 +56,25 @@ Ruff does not provide a rule that enforces table-style padding, and the Ruff for
 
 ## Storage contract
 
-Six application tables - `users`, `messages`, `events`, `user_facts`, `reminders` and `admins` - plus Alembic's own version bookkeeping. The `admins` table stores only an id, lowercase unique email, argon2id password hash and creation timestamp; it never links to Telegram users. Each accepted Telegram user occupies one `users` row keyed by `telegram_user_id` and stores the user's raw language preference filled only while empty by automatic sources or set manually through `/language`; the column is nullable. The row additionally mirrors the sender's Telegram `username`, `first_name` and `last_name` when available: intake refreshes them unconditionally from the latest observation, including overwriting back to NULL when the user removes them, and they are never sent to the model. Each Telegram message occupies exactly one `messages` row and references its user through a non-null foreign key. The current interpretation of a message is a tree of `events` rows. No sessions, revision archive or stored chat context beyond these tables. Suggested minimal columns:
+Seven application tables - `users`, `channels`, `messages`, `events`, `user_facts`, `reminders` and `admins` - plus Alembic's own version bookkeeping. The `admins` table stores only an id, lowercase unique email, argon2id password hash and creation timestamp; it never links to Telegram users. Each accepted user occupies one `users` row keyed by the numeric Telegram user ID and stores the user's raw language preference filled only while empty by automatic sources or set manually through `/language`; the column is nullable. The row additionally mirrors the sender's Telegram `username`, `first_name` and `last_name` when available: intake refreshes them unconditionally from the latest observation, including overwriting back to NULL when the user removes them, and they are never sent to the model. Users reach the journal through channels: each `channels` row belongs to one user, carries a channel type (`telegram` or `web`) and the channel-local external identifier (the Telegram chat/user ID for telegram channels, NULL for web), with at most one channel of each type per user. Each message occupies exactly one `messages` row keyed by a surrogate identity primary key and references its channel through a non-null foreign key; the channel-local external message identifier is retained for deduplication and edit correlation. The current interpretation of a message is a tree of `events` rows. No sessions, revision archive or stored chat context beyond these tables. Suggested minimal columns:
+
+`channels`:
+
+| Column | Meaning |
+|---|---|
+| `id` | BIGINT generated always as identity, primary key |
+| `user_id` | BIGINT foreign key to `users.id` |
+| `type` | channel type identifier: telegram or web |
+| `external_id` | nullable channel-local external identifier (Telegram chat/user ID for telegram channels) |
+| unique constraint | one channel of each type per user |
 
 `messages`:
 
 | Column | Meaning |
 |---|---|
-| `chat_id`, `telegram_message_id` | BIGINT composite primary key |
-| `user_id` | BIGINT foreign key to `users.telegram_user_id` |
+| `id` | BIGINT generated always as identity, primary key |
+| `channel_id` | BIGINT foreign key to `channels.id` |
+| `telegram_message_id` | BIGINT channel-local external message identifier, unique per channel |
 | `direction`, `body` | inbound or outbound, exact text |
 | `sent_at`, `source_changed_at`, `last_update_id` | original TIMESTAMPTZ, effective Telegram edit or send TIMESTAMPTZ, BIGINT update tie-breaker when available |
 | `timezone` | original IANA zone |
@@ -72,7 +87,7 @@ Six application tables - `users`, `messages`, `events`, `user_facts`, `reminders
 | Column | Meaning |
 |---|---|
 | `id` | BIGINT generated always as identity, primary key |
-| `chat_id`, `telegram_message_id` | composite foreign key to the owning message, cascade delete |
+| `message_id` | foreign key to the owning message's surrogate key, cascade delete |
 | `parent_id` | nullable self-reference for exactly one hierarchy level, cascade delete |
 | `tags` | non-empty TEXT array; lowercase open-ended tags chosen by the model |
 | `event_date` | non-null local DATE resolved by the model with application fallback to the reference date |
@@ -83,8 +98,8 @@ Six application tables - `users`, `messages`, `events`, `user_facts`, `reminders
 | Column | Meaning |
 |---|---|
 | `id` | BIGINT generated always as identity, primary key |
-| `chat_id`, `telegram_message_id` | composite foreign key to the owning message, cascade delete |
-| `user_id` | BIGINT foreign key to `users.telegram_user_id` |
+| `message_id` | foreign key to the owning message's surrogate key, cascade delete |
+| `user_id` | BIGINT foreign key to `users.id` |
 | `body` | non-null TEXT description of what to remind about |
 | `cron` | nullable standard five-field cron expression; NULL means one-shot |
 | `next_fire_at` | non-null TIMESTAMPTZ of the next scheduled fire |
@@ -97,7 +112,7 @@ Language preference writes follow the fill-only-if-empty rule for automatic sour
 
 1. Verify the numeric Telegram sender ID against `ALLOWED_USER_IDS` before any persistence, reply or inference. An empty or unset list means every sender is accepted; a non-empty comma-separated list restricts access to those users. Always require a private chat. Ignore unrelated updates. Handle both new text and `edited_message`. Do not discard pending updates on startup.
 2. Serialize intake in Telegram delivery order. Commit intake before acknowledging or advancing the polling offset. Understand the chosen polling API's acknowledgement and exception behavior. On database failure keep the update retryable. Never acknowledge success to the user before commit.
-3. Upsert atomically by chat and message ID. Compare effective source timestamp first, then update ID for equal timestamps. Reject stale and duplicate deliveries. A newer unchanged edit advances only the source watermark. Preserve original send time and timezone. Accept an edit as first observation if needed. Do not deduplicate by text across different messages.
+3. Upsert atomically by the channel-local external message identifier within the resolved Telegram channel. Compare effective source timestamp first, then update ID for equal timestamps. Reject stale and duplicate deliveries. A newer unchanged edit advances only the source watermark. Preserve original send time and timezone. Accept an edit as first observation if needed. Do not deduplicate by text across different messages.
 4. For changed free text, atomically write body, advance generation, delete the message's events and set pending. For commands invalidate any previous event tree and handle deterministically. Do not repeat side effects on duplicate delivery. A retry must target a failed inbound message belonging to the requesting user in the same chat. Use the Telegram reply target transiently. Record the command and requeue the target in one transaction.
 5. Process pending rows in a bounded in-process loop, including after restart. A single sequential consumer is sufficient. Do not hold a transaction or connection while awaiting the model. Use a fresh async database session per task. Bound request time, output size and retries. Retry transient errors with backoff. Persist failed status after exhaustion. Avoid retry storms.
 6. Apply success, ignored or failure with a conditional update matching the key, generation and pending status. Discard stale completions silently, including stale failures. Replace the whole event tree atomically in the same transaction: delete existing events, insert parent rows, then their children. Never merge obsolete data. Reply only after a matching commit.

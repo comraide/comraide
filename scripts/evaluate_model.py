@@ -7,9 +7,9 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
 
-from comraide.domain.extraction import ExtractionError, ExtractionInput
-from comraide.infrastructure.llm import OpenAIEventExtractor
-from comraide.shared.config import get_settings
+from comraide.core.domain.extraction import ExtractionError, ExtractionInput
+from comraide.core.shared.config import PipelineSettings
+from comraide.intelligence.llm import OpenAIEventExtractor
 
 
 @dataclass(frozen=True)
@@ -103,7 +103,7 @@ def _contains_subset(actual: object, expected: object) -> bool:
 
 
 async def run_evaluation() -> int:
-    settings = get_settings()
+    settings = PipelineSettings()
     extractor = OpenAIEventExtractor(
         base_url=settings.openai_base_url,
         api_key=settings.openai_api_key,

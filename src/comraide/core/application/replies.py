@@ -1,0 +1,104 @@
+"""Outbound reply use case: deliver through the sender port, then record.
+
+Telegram sends and database commits are separate operations; a send failure
+never invalidates an already committed event, and a recording failure never
+unsends a delivered reply.
+"""
+
+import logging
+from collections.abc import Callable
+
+from comraide.core.domain.channels import ChannelType
+from comraide.core.domain.journal import OutboundObservation
+from comraide.core.domain.ports import (
+    DeliveryError,
+    KeyboardRows,
+    MessageSender,
+    PersistenceError,
+    UnitOfWork,
+)
+from comraide.core.shared.logformat import truncate_content
+
+logger = logging.getLogger(__name__)
+telegram_out = logging.getLogger("comraide.telegram.out")
+
+
+class ReplyService:
+    def __init__(
+        self,
+        *,
+        sender: MessageSender,
+        uow_factory: Callable[[], UnitOfWork],
+        timezone: str,
+    ) -> None:
+        self._sender = sender
+        self._uow_factory = uow_factory
+        self._timezone = timezone
+
+    async def send_and_record(
+        self,
+        *,
+        channel_type: ChannelType,
+        channel_external_id: int | None,
+        user_id: int,
+        text: str,
+        keyboard: KeyboardRows | None = None,
+    ) -> bool:
+        try:
+            sent = await self._sender.send_message(
+                channel_type=channel_type,
+                channel_external_id=channel_external_id,
+                text=text,
+                keyboard=keyboard,
+            )
+        except DeliveryError as exc:
+            # Transient and retried by redelivery: concise entry without a traceback.
+            logger.warning("reply delivery failed: %s: %s", type(exc).__name__, exc)
+            return False
+        telegram_out.debug(
+            'answer sent user_id=%s channel=%s:%s text="%s"',
+            user_id,
+            channel_type,
+            channel_external_id,
+            truncate_content(sent.body),
+        )
+        try:
+            async with self._uow_factory() as uow:
+                await uow.journal.record_outbound(
+                    OutboundObservation(
+                        channel_type=channel_type,
+                        channel_external_id=channel_external_id,
+                        user_id=user_id,
+                        message_external_id=sent.message_external_id,
+                        body=sent.body,
+                        sent_at=sent.sent_at,
+                        timezone=self._timezone,
+                    )
+                )
+                await uow.commit()
+        except PersistenceError:
+            # A committed event must not be invalidated by transcript persistence failure.
+            # This is an operational fault: keep the full traceback for investigation.
+            logger.exception("outbound transcript persistence failed")
+            return False
+        return True
+
+    async def answer_interaction(self, *, interaction_id: str, text: str) -> None:
+        await self._sender.answer_interaction(interaction_id=interaction_id, text=text)
+
+    async def edit_message(
+        self,
+        *,
+        channel_type: ChannelType,
+        channel_external_id: int | None,
+        message_external_id: int,
+        text: str,
+        keyboard: KeyboardRows | None = None,
+    ) -> None:
+        await self._sender.edit_message_text(
+            channel_type=channel_type,
+            channel_external_id=channel_external_id,
+            message_external_id=message_external_id,
+            text=text,
+            keyboard=keyboard,
+        )

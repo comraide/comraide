@@ -179,18 +179,20 @@ download_compose() {
 
 write_env_file() {
     local telegram_bot_token=$1
-    local allowed_user_ids=$2
-    local database_url=$3
-    local postgres_password=$4
-    local timezone=$5
-    local openai_base_url=$6
-    local openai_api_key=$7
-    local openai_model=$8
-    local openai_structured_output=$9
-    local web_session_secret=${10}
-    local web_domain=${11}
-    local traefik_acme_email=${12}
-    local compose_profiles=${13}
+    local telegram_bot_username=$2
+    local allowed_user_ids=$3
+    local database_url=$4
+    local postgres_password=$5
+    local timezone=$6
+    local openai_base_url=$7
+    local openai_api_key=$8
+    local openai_model=$9
+    local openai_structured_output=${10}
+    local web_session_secret=${11}
+    local web_domain=${12}
+    local traefik_acme_email=${13}
+    local compose_profiles=${14}
+    local user_web_domain=${15}
     local temporary
 
     temporary=$(mktemp .env.write.XXXXXX)
@@ -198,6 +200,7 @@ write_env_file() {
         umask 077
         {
             printf 'TELEGRAM_BOT_TOKEN=%s\n' "$(dotenv_quote "$telegram_bot_token")"
+            printf 'TELEGRAM_BOT_USERNAME=%s\n' "$(dotenv_quote "$telegram_bot_username")"
             printf 'ALLOWED_USER_IDS=%s\n' "$(dotenv_quote "$allowed_user_ids")"
             if [[ -n $database_url ]]; then
                 printf 'DATABASE_URL=%s\n' "$(dotenv_quote "$database_url")"
@@ -219,6 +222,7 @@ write_env_file() {
             printf 'WEB_SESSION_SECRET=%s\n' "$(dotenv_quote "$web_session_secret")"
             printf 'WEB_COOKIE_SECURE=true\n'
             printf 'WEB_DOMAIN=%s\n' "$(dotenv_quote "$web_domain")"
+            printf 'USER_WEB_DOMAIN=%s\n' "$(dotenv_quote "$user_web_domain")"
             printf 'TRAEFIK_ACME_EMAIL=%s\n' "$(dotenv_quote "$traefik_acme_email")"
             printf 'COMPOSE_PROFILES=%s\n' "$compose_profiles"
             printf 'APP_IMAGE=%s\n' "$(dotenv_quote "$APP_IMAGE")"
@@ -231,13 +235,17 @@ write_env_file() {
 collect_new_env() {
     local database_mode=$1
     local external_database_url=${2-}
-    local telegram_bot_token allowed_user_ids postgres_password database_url timezone
+    local telegram_bot_token telegram_bot_username allowed_user_ids postgres_password database_url timezone
     local openai_base_url openai_api_key openai_model structured_output
-    local web_session_secret web_domain traefik_acme_email compose_profiles
+    local web_session_secret web_domain user_web_domain traefik_acme_email compose_profiles
 
     telegram_bot_token=$(prompt_secret 'Telegram bot token')
     require_nonempty "$telegram_bot_token" 'Telegram bot token'
     validate_not_placeholder "$telegram_bot_token" 'TELEGRAM_BOT_TOKEN'
+
+    telegram_bot_username=$(prompt_value 'Telegram bot username without the leading @' '')
+    require_nonempty "$telegram_bot_username" 'Telegram bot username'
+    [[ $telegram_bot_username =~ ^[A-Za-z0-9_]{5,32}$ ]] || fail 'TELEGRAM_BOT_USERNAME must be a valid Telegram username without the leading @'
 
     allowed_user_ids=$(prompt_value 'Allowed numeric Telegram user IDs, comma-separated; empty allows everyone' '')
     validate_allowed_user_ids "$allowed_user_ids"
@@ -278,12 +286,16 @@ collect_new_env() {
     web_domain=$(prompt_value 'Public admin interface DNS name' '')
     validate_domain "$web_domain"
 
+    user_web_domain=$(prompt_value 'Public user interface DNS name' '')
+    validate_domain "$user_web_domain"
+
     traefik_acme_email=$(prompt_value "Let's Encrypt contact email" '')
     validate_email "$traefik_acme_email"
 
     web_session_secret=$(random_token 64)
     write_env_file \
         "$telegram_bot_token" \
+        "$telegram_bot_username" \
         "$allowed_user_ids" \
         "$database_url" \
         "$postgres_password" \
@@ -295,7 +307,8 @@ collect_new_env() {
         "$web_session_secret" \
         "$web_domain" \
         "$traefik_acme_email" \
-        "$compose_profiles"
+        "$compose_profiles" \
+        "$user_web_domain"
 }
 
 validate_existing_env() {
@@ -304,18 +317,21 @@ validate_existing_env() {
 
     for key in \
         TELEGRAM_BOT_TOKEN \
+        TELEGRAM_BOT_USERNAME \
         TIMEZONE \
         OPENAI_BASE_URL \
         OPENAI_API_KEY \
         OPENAI_MODEL \
         WEB_SESSION_SECRET \
         WEB_DOMAIN \
+        USER_WEB_DOMAIN \
         TRAEFIK_ACME_EMAIL; do
         value=$(require_env_value "$key")
         validate_not_placeholder "$value" "$key"
     done
 
     validate_domain "$(require_env_value WEB_DOMAIN)"
+    validate_domain "$(require_env_value USER_WEB_DOMAIN)"
     validate_email "$(require_env_value TRAEFIK_ACME_EMAIL)"
 
     value=$(env_value WEB_COOKIE_SECURE || true)
@@ -453,10 +469,10 @@ main() {
 
     if [[ $was_running == true ]]; then
         info 'Restarting the application with the new image.'
-        compose up --detach --no-build --no-deps --force-recreate bot web
+        compose up --detach --no-build --no-deps --force-recreate bot web userweb
     else
         info 'Starting the application.'
-        compose up --detach --no-build --no-deps bot web
+        compose up --detach --no-build --no-deps bot web userweb
     fi
     compose up --detach --no-build traefik
 

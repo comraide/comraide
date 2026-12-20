@@ -11,19 +11,21 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from alembic import command
-from comraide.infrastructure.persistence.database import (
+from comraide.admin.config import AdminSettings
+from comraide.storage.database import (
     create_engine_for_url,
     create_session_factory,
 )
-from comraide.infrastructure.persistence.models import (
+from comraide.storage.models import (
     EventRow,
     MessageRow,
     ReminderRow,
     UserFactRow,
     UserRow,
 )
-from comraide.interfaces.telegram.polling import build_application
-from comraide.shared.config import Settings
+from comraide.telegram.config import BotSettings
+from comraide.telegram.polling import build_application
+from comraide.userweb.config import UserwebSettings
 from tests.helpers import CHAT_ID, TEST_TIMEZONE, USER_ID, FakeSender, ScriptedExtractor
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -93,8 +95,8 @@ async def session_factory(
 
 
 @pytest.fixture
-def settings() -> Settings:
-    return Settings(
+def settings() -> BotSettings:
+    return BotSettings(
         telegram_bot_token="test-token",
         allowed_user_ids=frozenset({USER_ID}),
         database_url="postgresql+psycopg://postgres@localhost:5432/comraide_test",
@@ -105,6 +107,22 @@ def settings() -> Settings:
         extraction_max_retries=1,
         extraction_backoff_seconds=0,
         max_reply_chars=3500,
+    )
+
+
+@pytest.fixture
+def admin_settings() -> AdminSettings:
+    return AdminSettings(
+        database_url="postgresql+psycopg://postgres@localhost:5432/comraide_test",
+    )
+
+
+@pytest.fixture
+def userweb_settings() -> UserwebSettings:
+    return UserwebSettings(
+        database_url="postgresql+psycopg://postgres@localhost:5432/comraide_test",
+        telegram_bot_token="test-token",
+        allowed_user_ids=frozenset({USER_ID}),
     )
 
 
@@ -120,7 +138,7 @@ def sender() -> FakeSender:
 
 @pytest.fixture
 def application(
-    settings: Settings,
+    settings: BotSettings,
     session_factory: async_sessionmaker[AsyncSession],
     sender: FakeSender,
     extractor: ScriptedExtractor,
@@ -151,7 +169,7 @@ async def fetch_events(session_factory: async_sessionmaker[AsyncSession]) -> lis
 
 async def fetch_users(session_factory: async_sessionmaker[AsyncSession]) -> list[UserRow]:
     async with session_factory() as session:
-        rows = await session.scalars(select(UserRow).order_by(UserRow.telegram_user_id))
+        rows = await session.scalars(select(UserRow).order_by(UserRow.id))
         return list(rows.all())
 
 

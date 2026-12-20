@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from comraide.domain.reminders import (
+from comraide.core.domain.reminders import (
     MIN_RECURRENCE,
     next_cron_occurrence,
     validate_cron_expression,

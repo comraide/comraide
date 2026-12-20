@@ -1,9 +1,10 @@
-"""Run bot, web API and frontend dev server in parallel for local development.
+"""Run bot, both web APIs and both vite dev servers in parallel for local development.
 
-Ctrl+C stops all three; if any process exits, the rest are shut down too.
+Ctrl+C stops everything; if any process exits, the rest are shut down too.
 Requires: make setup, local PostgreSQL, configured .env.dev.
 """
 
+import os
 import signal
 import subprocess
 import sys
@@ -12,7 +13,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PYTHON = ROOT / ".venv" / "bin" / "python"
-VITE = ROOT / "frontend" / "node_modules" / ".bin" / "vite"
+VITE = ROOT / "admin-ui" / "node_modules" / ".bin" / "vite"
+USER_VITE = ROOT / "user-ui" / "node_modules" / ".bin" / "vite"
 
 
 def terminate_all(children: list[subprocess.Popen[bytes]]) -> None:
@@ -28,12 +30,20 @@ def terminate_all(children: list[subprocess.Popen[bytes]]) -> None:
             child.kill()
 
 
-def supervise(commands: list[list[str]], labels: list[str]) -> int:
+def supervise(
+    commands: list[list[str]],
+    labels: list[str],
+    envs: list[dict[str, str] | None],
+) -> int:
     children: list[subprocess.Popen[bytes]] = []
-    for command, label in zip(commands, labels, strict=True):
-        children.append(
-            subprocess.Popen(command, cwd=ROOT if label != "vite" else ROOT / "frontend")
-        )
+    for command, label, env in zip(commands, labels, envs, strict=True):
+        if label == "vite":
+            cwd = ROOT / "admin-ui"
+        elif label == "user-vite":
+            cwd = ROOT / "user-ui"
+        else:
+            cwd = ROOT
+        children.append(subprocess.Popen(command, cwd=cwd, env=env))
 
     stop_requested = False
 
@@ -73,24 +83,41 @@ def main() -> int:
         return 1
 
     if not VITE.is_file():
-        print("installing frontend dependencies...")
+        print("installing admin UI dependencies...")
         install = subprocess.run(
-            ["npm", "ci", "--ignore-scripts"], cwd=ROOT / "frontend", check=False
+            ["npm", "ci", "--ignore-scripts"], cwd=ROOT / "admin-ui", check=False
         )
         if install.returncode != 0:
             print("error: npm ci failed", file=sys.stderr)
             return 1
 
+    if not USER_VITE.is_file():
+        print("installing user UI dependencies...")
+        install = subprocess.run(
+            ["npm", "ci", "--ignore-scripts"], cwd=ROOT / "user-ui", check=False
+        )
+        if install.returncode != 0:
+            print("error: npm ci failed", file=sys.stderr)
+            return 1
+
+    userweb_env = dict(os.environ)
+    userweb_env["WEB_PORT"] = "8001"
+
     commands = [
-        [str(PYTHON), "-m", "comraide"],
-        [str(PYTHON), "-m", "comraide.interfaces.web"],
+        [str(PYTHON), "-m", "comraide.telegram"],
+        [str(PYTHON), "-m", "comraide.admin"],
+        [str(PYTHON), "-m", "comraide.userweb"],
         [str(VITE)],
+        [str(USER_VITE), "--port", "5174"],
     ]
-    labels = ["bot", "web", "vite"]
+    labels = ["bot", "web", "userweb", "vite", "user-vite"]
+    envs: list[dict[str, str] | None] = [None, None, userweb_env, None, None]
     print("---")
-    print("bot polling, web API on http://127.0.0.1:8000, frontend on http://localhost:5173")
-    print("open http://localhost:5173 in the browser; Ctrl+C stops everything")
-    return supervise(commands, labels)
+    print("bot polling")
+    print("admin web API on http://127.0.0.1:8000, admin UI on http://localhost:5173")
+    print("user web API on http://127.0.0.1:8001, user UI on http://localhost:5174")
+    print("Ctrl+C stops everything")
+    return supervise(commands, labels, envs)
 
 
 if __name__ == "__main__":

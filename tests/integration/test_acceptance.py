@@ -5,16 +5,17 @@ from datetime import UTC, date, timedelta
 import pytest
 from sqlalchemy.exc import SQLAlchemyError
 
-import comraide.infrastructure.persistence.repositories as repositories
-from comraide.domain.extraction import ExtractionError
-from comraide.domain.journal import InboundObservation
-from comraide.domain.ports import PersistenceError
-from comraide.infrastructure.persistence.database import (
+import comraide.storage.repositories as repositories
+from comraide.core.domain.channels import ChannelType
+from comraide.core.domain.extraction import ExtractionError
+from comraide.core.domain.journal import InboundObservation
+from comraide.core.domain.ports import PersistenceError
+from comraide.storage.database import (
     create_engine_for_url,
     create_session_factory,
 )
-from comraide.infrastructure.persistence.repositories import stats_events, upsert_inbound
-from comraide.interfaces.telegram.polling import build_application, dispatch_update
+from comraide.storage.repositories import stats_events, upsert_inbound
+from comraide.telegram.polling import build_application, dispatch_update
 from tests.conftest import (
     fetch_events,
     fetch_facts,
@@ -163,7 +164,7 @@ async def test_workout_message_produces_hierarchical_events(
     assert roots[0].tags == ["workout"]
     assert len(children) == 2
     assert all(child.parent_id == roots[0].id for child in children)
-    assert all(child.telegram_message_id == roots[0].telegram_message_id for child in children)
+    assert all(child.message_id == roots[0].message_id for child in children)
     squats = next(child for child in children if "squats" in child.tags)
     assert squats.data["exercise"] == "squats"
 
@@ -574,16 +575,17 @@ async def test_a11_restart_recovery_processes_interrupted_pending_row(
         await upsert_inbound(
             session,
             InboundObservation(
-                chat_id=CHAT_ID,
-                user_id=USER_ID,
-                telegram_message_id=1,
+                channel_type=ChannelType.TELEGRAM,
+                channel_external_id=CHAT_ID,
+                user_external_id=USER_ID,
+                message_external_id=1,
                 body="Ran 5 km",
                 sent_at=sent_at,
                 source_changed_at=sent_at,
-                update_id=1,
+                delivery_sequence=1,
                 timezone=TEST_TIMEZONE,
                 language_code="en",
-                reply_to_message_id=None,
+                reply_to_external_id=None,
                 username="runner",
                 first_name="Ran",
                 last_name=None,
@@ -694,7 +696,7 @@ async def test_a12_empty_allowlist_allows_and_isolates_multiple_users(
 
     users = await fetch_users(session_factory)
     events = await fetch_events(session_factory)
-    assert {user.telegram_user_id for user in users} == {42, 43}
+    assert {user.id for user in users} == {42, 43}
     assert len(events) == 2
 
     async with session_factory() as session:
@@ -765,7 +767,7 @@ async def test_a13_non_empty_allowlist_accepts_listed_users_and_ignores_unlisted
     )
 
     users = await fetch_users(session_factory)
-    assert [user.telegram_user_id for user in users] == [43]
+    assert [user.id for user in users] == [43]
     assert len(extractor.calls) == 1
 
 
@@ -1271,16 +1273,17 @@ async def test_retry_without_valid_target_gets_instruction(application, sender) 
 async def test_concurrent_duplicate_intake_commits_one_row(session_factory) -> None:
     sent_at = utc_datetime(2026, 1, 1)
     observation = InboundObservation(
-        chat_id=CHAT_ID,
-        user_id=USER_ID,
-        telegram_message_id=1,
+        channel_type=ChannelType.TELEGRAM,
+        channel_external_id=CHAT_ID,
+        user_external_id=USER_ID,
+        message_external_id=1,
         body="Ran 5 km",
         sent_at=sent_at,
         source_changed_at=sent_at,
-        update_id=1,
+        delivery_sequence=1,
         timezone=TEST_TIMEZONE,
         language_code="en",
-        reply_to_message_id=None,
+        reply_to_external_id=None,
         username="runner",
         first_name="Ran",
         last_name=None,
@@ -1296,7 +1299,7 @@ async def test_concurrent_duplicate_intake_commits_one_row(session_factory) -> N
     users = await fetch_users(session_factory)
     assert len(rows) == 1
     assert rows[0].body == "Ran 5 km"
-    assert [user.telegram_user_id for user in users] == [USER_ID]
+    assert [user.id for user in users] == [USER_ID]
 
 
 async def test_debug_logging_emits_truncated_colored_categories(

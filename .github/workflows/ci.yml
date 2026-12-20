@@ -75,7 +75,7 @@ jobs:
       - name: Build application container
         run: docker build --tag comraide-ci .
 
-  frontend:
+  admin-ui:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -83,15 +83,37 @@ jobs:
         with:
           node-version: "24"
           cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: admin-ui/package-lock.json
       - name: Install frozen npm dependencies
-        working-directory: frontend
+        working-directory: admin-ui
         run: npm ci --ignore-scripts
       - name: Audit npm dependencies
-        working-directory: frontend
+        working-directory: admin-ui
         run: npm audit --audit-level=high
       - name: Typecheck, test and build
-        working-directory: frontend
+        working-directory: admin-ui
+        run: |
+          npm run typecheck
+          npm test
+          npm run build
+
+  user-ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: user-ui/package-lock.json
+      - name: Install frozen npm dependencies
+        working-directory: user-ui
+        run: npm ci --ignore-scripts
+      - name: Audit npm dependencies
+        working-directory: user-ui
+        run: npm audit --audit-level=high
+      - name: Typecheck, test and build
+        working-directory: user-ui
         run: |
           npm run typecheck
           npm test
@@ -99,7 +121,7 @@ jobs:
 
   publish:
     runs-on: ubuntu-latest
-    needs: [check, security, container, frontend]
+    needs: [check, security, container, admin-ui, user-ui]
     if: >-
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')

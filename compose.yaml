@@ -60,7 +60,7 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
-    command: ["python", "-m", "comraide"]
+    command: ["python", "-m", "comraide.telegram"]
 
   web:
     image: ${APP_IMAGE:-ghcr.io/comraide/comraide:latest}
@@ -82,7 +82,30 @@ services:
       - traefik.http.routers.comraide-web.entrypoints=websecure
       - traefik.http.routers.comraide-web.tls.certresolver=letsencrypt
       - traefik.http.services.comraide-web.loadbalancer.server.port=8000
-    command: ["python", "-m", "comraide.interfaces.web"]
+    command: ["python", "-m", "comraide.admin"]
+
+  userweb:
+    image: ${APP_IMAGE:-ghcr.io/comraide/comraide:latest}
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://comraide:${POSTGRES_PASSWORD}@db:5432/comraide}
+      WEB_HOST: 0.0.0.0
+      WEB_PORT: "8000"
+      WEB_STATIC_DIR: /app/user-ui-dist
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:8081:8000"
+    labels:
+      - traefik.enable=true
+      - 'traefik.http.routers.comraide-userweb.rule=Host(`${USER_WEB_DOMAIN:-user.localhost}`)'
+      - traefik.http.routers.comraide-userweb.entrypoints=websecure
+      - traefik.http.routers.comraide-userweb.tls.certresolver=letsencrypt
+      - traefik.http.services.comraide-userweb.loadbalancer.server.port=8000
+    command: ["python", "-m", "comraide.userweb"]
 
 volumes:
   postgres_data:

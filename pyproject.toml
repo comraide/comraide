@@ -29,6 +29,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     "coverage==7.18.0",
+    "import-linter==2.17",
     "mypy==1.20.2",
     "pip-audit==2.10.1",
     "pytest==9.0.3",
@@ -72,7 +73,7 @@ allow-multiline = false
 "tests/**" = ["S101", "S105", "S106", "S603", "S607"]
 "scripts/evaluate_model.py" = ["T201"]
 "scripts/dev.py" = ["S603", "S607", "T201"]
-"src/comraide/interfaces/cli/create_admin.py" = ["T201"]
+"src/comraide/cli/create_admin.py" = ["T201"]
 
 [tool.mypy]
 python_version = "3.15"
@@ -87,3 +88,83 @@ exclude = "(^tests/|^alembic/)"
 [[tool.mypy.overrides]]
 module = "tests.*"
 disallow_untyped_defs = false
+
+[tool.importlinter]
+root_package = "comraide"
+
+# The layered component boundaries mirroring the future repository split:
+# core is self-contained; storage and intelligence are adapter layers depending
+# only on core; the application shells (telegram, admin, userweb, cli) wire
+# adapters and never depend on each other or on foreign channel layers.
+[[tool.importlinter.contracts]]
+name = "core does not depend on any adapter or shell layer"
+type = "forbidden"
+source_modules = ["comraide.core"]
+forbidden_modules = [
+    "comraide.storage",
+    "comraide.telegram",
+    "comraide.intelligence",
+    "comraide.admin",
+    "comraide.userweb",
+    "comraide.cli",
+]
+
+[[tool.importlinter.contracts]]
+name = "core domain does not depend on application services"
+type = "forbidden"
+source_modules = ["comraide.core.domain"]
+forbidden_modules = ["comraide.core.application"]
+
+[[tool.importlinter.contracts]]
+name = "shared kernel does not depend on domain or application layers"
+type = "forbidden"
+source_modules = ["comraide.core.shared"]
+forbidden_modules = ["comraide.core.domain", "comraide.core.application"]
+
+[[tool.importlinter.contracts]]
+name = "storage adapter depends only on core"
+type = "forbidden"
+source_modules = ["comraide.storage"]
+forbidden_modules = [
+    "comraide.telegram",
+    "comraide.intelligence",
+    "comraide.admin",
+    "comraide.userweb",
+    "comraide.cli",
+]
+
+[[tool.importlinter.contracts]]
+name = "intelligence adapter depends only on core"
+type = "forbidden"
+source_modules = ["comraide.intelligence"]
+forbidden_modules = [
+    "comraide.storage",
+    "comraide.telegram",
+    "comraide.admin",
+    "comraide.userweb",
+    "comraide.cli",
+]
+
+[[tool.importlinter.contracts]]
+name = "admin shell never touches channel delivery or extraction adapters"
+type = "forbidden"
+source_modules = ["comraide.admin"]
+forbidden_modules = ["comraide.telegram", "comraide.intelligence", "comraide.userweb", "comraide.cli"]
+
+[[tool.importlinter.contracts]]
+name = "userweb shell never touches channel delivery or extraction adapters"
+type = "forbidden"
+source_modules = ["comraide.userweb"]
+forbidden_modules = ["comraide.telegram", "comraide.intelligence", "comraide.admin", "comraide.cli"]
+
+[[tool.importlinter.contracts]]
+name = "cli shell never touches channel delivery or extraction adapters"
+type = "forbidden"
+source_modules = ["comraide.cli"]
+forbidden_modules = ["comraide.telegram", "comraide.intelligence", "comraide.admin", "comraide.userweb"]
+
+[[tool.importlinter.contracts]]
+name = "telegram shell never touches the web shells or cli"
+type = "forbidden"
+source_modules = ["comraide.telegram"]
+forbidden_modules = ["comraide.admin", "comraide.userweb", "comraide.cli"]

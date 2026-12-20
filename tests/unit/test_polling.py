@@ -2,8 +2,8 @@ import asyncio
 import contextlib
 import logging
 
-from comraide.domain.ports import PersistenceError
-from comraide.interfaces.telegram.polling import polling_loop
+from comraide.core.domain.ports import PersistenceError
+from comraide.telegram.polling import polling_loop
 from tests.helpers import make_update, utc_datetime
 
 
@@ -37,11 +37,11 @@ class ApplicationWithFailure:
     timezone = "UTC"
 
     async def handle_inbound(self, observation, *, edited: bool) -> None:
-        self.handled.append(observation.update_id)
-        if observation.update_id == 11 and not self.failed_once:
+        self.handled.append(observation.delivery_sequence)
+        if observation.delivery_sequence == 11 and not self.failed_once:
             self.failed_once = True
             raise PersistenceError("injected database failure")
-        if observation.update_id == 11:
+        if observation.delivery_sequence == 11:
             self.retried.set()
 
 
@@ -71,7 +71,7 @@ async def test_database_failure_log_contains_traceback_and_update_context(caplog
     records = [
         record
         for record in caplog.records
-        if record.name == "comraide.interfaces.telegram.polling"
+        if record.name == "comraide.telegram.polling"
         and record.levelno == logging.ERROR
     ]
     assert len(records) == 1

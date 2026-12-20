@@ -5,17 +5,18 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.sql.expression import select
 from starlette.testclient import TestClient
 
-import comraide.interfaces.cli.create_admin as cli
-from comraide.infrastructure.persistence.models import (
+import comraide.cli.create_admin as cli
+from comraide.admin.app import create_app
+from comraide.core.shared.security import hash_password
+from comraide.storage.models import (
     AdminRow,
+    ChannelRow,
     EventRow,
     MessageRow,
     ReminderRow,
     UserFactRow,
     UserRow,
 )
-from comraide.infrastructure.security import hash_password
-from comraide.interfaces.web.app import create_app
 
 ADMIN_EMAIL = "admin@example.com"
 ADMIN_PASSWORD = "correct-horse-battery"
@@ -24,10 +25,10 @@ ADMIN_PASSWORD = "correct-horse-battery"
 @pytest.fixture
 def client(
     session_factory: async_sessionmaker[AsyncSession],
-    settings,
+    admin_settings,
 ) -> TestClient:
     app = create_app(
-        settings=settings,
+        settings=admin_settings,
         session_factory=session_factory,
         session_secret="test-secret",
     )
@@ -65,7 +66,7 @@ async def seed_user_with_messages(
     async with session_factory() as session:
         session.add(
             UserRow(
-                telegram_user_id=user_id,
+                id=user_id,
                 language_code="en",
                 username=username,
                 first_name=first_name,
@@ -73,28 +74,30 @@ async def seed_user_with_messages(
             )
         )
         await session.flush()
-        sent = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
-        for index in range(1, message_count + 1):
-            session.add(
-                MessageRow(
-                    chat_id=user_id,
-                    telegram_message_id=index,
-                    user_id=user_id,
-                    direction="inbound",
-                    body=f"message number {index}",
-                    sent_at=sent.replace(minute=index % 60, hour=12 + index // 60),
-                    source_changed_at=sent,
-                    last_update_id=index,
-                    timezone="UTC",
-                    status="ready",
-                    generation=1,
-                )
-            )
+        channel = ChannelRow(user_id=user_id, type="telegram", external_id=user_id)
+        session.add(channel)
         await session.flush()
+        sent = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+        message_ids: list[int] = []
+        for index in range(1, message_count + 1):
+            message = MessageRow(
+                channel_id=channel.id,
+                telegram_message_id=index,
+                direction="inbound",
+                body=f"message number {index}",
+                sent_at=sent.replace(minute=index % 60, hour=12 + index // 60),
+                source_changed_at=sent,
+                last_update_id=index,
+                timezone="UTC",
+                status="ready",
+                generation=1,
+            )
+            session.add(message)
+            await session.flush()
+            message_ids.append(message.id)
         if with_events and message_count >= 1:
             parent = EventRow(
-                chat_id=user_id,
-                telegram_message_id=1,
+                message_id=message_ids[0],
                 parent_id=None,
                 tags=["workout"],
                 event_date=date(2026, 1, 1),
@@ -104,8 +107,7 @@ async def seed_user_with_messages(
             await session.flush()
             session.add(
                 EventRow(
-                    chat_id=user_id,
-                    telegram_message_id=1,
+                    message_id=message_ids[0],
                     parent_id=parent.id,
                     tags=["workout", "squats"],
                     event_date=date(2026, 1, 1),
@@ -340,10 +342,16 @@ async def test_user_reminders_endpoint_returns_active_reminders(client, session_
     await seed_user_with_messages(session_factory, user_id=42, message_count=2)
     fire = datetime(2026, 1, 2, 12, 0, tzinfo=UTC)
     async with session_factory() as session:
+        message_rows = await session.execute(
+            select(MessageRow)
+            .join(ChannelRow, ChannelRow.id == MessageRow.channel_id)
+            .where(ChannelRow.user_id == 42)
+            .order_by(MessageRow.telegram_message_id)
+        )
+        first_message, second_message = [row.id for row in message_rows.scalars()]
         session.add(
             ReminderRow(
-                chat_id=42,
-                telegram_message_id=1,
+                message_id=first_message,
                 user_id=42,
                 body="pay for the phone",
                 cron=None,
@@ -354,8 +362,7 @@ async def test_user_reminders_endpoint_returns_active_reminders(client, session_
         )
         session.add(
             ReminderRow(
-                chat_id=42,
-                telegram_message_id=2,
+                message_id=second_message,
                 user_id=42,
                 body="check the gas",
                 cron="0 9 21 * *",
@@ -366,8 +373,7 @@ async def test_user_reminders_endpoint_returns_active_reminders(client, session_
         )
         session.add(
             ReminderRow(
-                chat_id=42,
-                telegram_message_id=2,
+                message_id=second_message,
                 user_id=42,
                 body="cancelled one",
                 cron=None,
@@ -397,13 +403,13 @@ async def test_user_reminders_endpoint_returns_active_reminders(client, session_
     assert unauthenticated.status_code == 401
 
 
-async def test_static_spa_serving_and_api_404(session_factory, settings, tmp_path) -> None:
+async def test_static_spa_serving_and_api_404(session_factory, admin_settings, tmp_path) -> None:
     assets = tmp_path / "assets"
     assets.mkdir()
     (tmp_path / "index.html").write_text("<html><body>spa-root</body></html>")
     (assets / "app.js").write_text("console.log(1)")
     app = create_app(
-        settings=settings,
+        settings=admin_settings,
         session_factory=session_factory,
         session_secret="test-secret",
         static_dir=tmp_path,

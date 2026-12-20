@@ -1,7 +1,7 @@
 import logging
 
-from comraide.infrastructure.persistence.database import sql_logger_for
-from comraide.shared.logformat import CategoryColorFormatter, colors_enabled, truncate_content
+from comraide.core.shared.logformat import CategoryColorFormatter, colors_enabled, truncate_content
+from comraide.storage.database import sql_logger_for
 
 
 def test_truncate_content_collapses_whitespace() -> None:

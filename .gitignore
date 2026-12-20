@@ -13,8 +13,8 @@ htmlcov/
 __pycache__/
 *.py[cod]
 
-# frontend
-frontend/node_modules/
-frontend/dist/
+# admin-ui
+admin-ui/node_modules/
+admin-ui/dist/
 src/comraide/web/static/
 compose.yaml.backup

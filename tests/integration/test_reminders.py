@@ -3,9 +3,9 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
 
-from comraide.application.reminders import ReminderScheduler
-from comraide.infrastructure.persistence.repositories import uow_factory
-from comraide.interfaces.telegram.polling import dispatch_update
+from comraide.core.application.reminders import ReminderScheduler
+from comraide.storage.repositories import uow_factory
+from comraide.telegram.polling import dispatch_update
 from tests.conftest import fetch_reminders, inbound_rows, outbound_rows
 from tests.helpers import (
     USER_ID,

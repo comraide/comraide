@@ -6,7 +6,7 @@ from dotenv import load_dotenv
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from alembic import context
-from comraide.infrastructure.persistence.models import Base
+from comraide.storage.models import Base
 
 load_dotenv(os.environ.get("COMRAIDE_ENV_FILE") or ".env")
 config = context.config

@@ -193,44 +193,50 @@ def test_events_migration_creates_hierarchical_schema_after_dev_wipe(
             assert "event_date" not in columns
             assert "data" not in columns
 
-            connection.execute(
+            channel_id = connection.execute(
+                text("SELECT id FROM channels WHERE user_id = 42 AND type = 'telegram'")
+            ).scalar_one()
+            message_id = connection.execute(
                 text(
                     """\
                     INSERT INTO messages (
-                        chat_id, telegram_message_id, user_id, direction, body,
+                        channel_id, telegram_message_id, direction, body,
                         sent_at, source_changed_at, last_update_id, timezone,
                         status, generation
                     ) VALUES (
-                        42, 1, 42, 'inbound', 'I made a workout',
+                        :channel_id, 1, 'inbound', 'I made a workout',
                         NOW(), NOW(), 1, 'UTC', 'ready', 1
                     )
+                    RETURNING id
                     """
-                )
-            )
+                ),
+                {"channel_id": channel_id},
+            ).scalar_one()
             parent_id = connection.execute(
                 text(
                     """\
                     INSERT INTO events (
-                        chat_id, telegram_message_id, parent_id, tags, event_date, data
+                        message_id, parent_id, tags, event_date, data
                     ) VALUES (
-                        42, 1, NULL, ARRAY['workout'], DATE '2026-01-01', '{}'::jsonb
+                        :message_id, NULL, ARRAY['workout'], DATE '2026-01-01', '{}'::jsonb
                     )
                     RETURNING id
                     """
-                )
+                ),
+                {"message_id": message_id},
             ).scalar()
             connection.execute(
                 text(
                     """\
                     INSERT INTO events (
-                        chat_id, telegram_message_id, parent_id, tags, event_date, data
+                        message_id, parent_id, tags, event_date, data
                     ) VALUES (
-                        42, 1, :parent_id, ARRAY['workout','squats'],
+                        :message_id, :parent_id, ARRAY['workout','squats'],
                         DATE '2026-01-01', '{"reps": 8}'::jsonb
                     )
                     """
                 ),
-                {"parent_id": parent_id},
+                {"parent_id": parent_id, "message_id": message_id},
             )
 
             with (
@@ -241,9 +247,9 @@ def test_events_migration_creates_hierarchical_schema_after_dev_wipe(
                     text(
                         """\
                         INSERT INTO events (
-                            chat_id, telegram_message_id, parent_id, tags, event_date, data
+                            message_id, parent_id, tags, event_date, data
                         ) VALUES (
-                            42, 1, NULL, ARRAY[]::text[], DATE '2026-01-01', '{}'::jsonb
+                            1, NULL, ARRAY[]::text[], DATE '2026-01-01', '{}'::jsonb
                         )
                         """
                     )
@@ -257,9 +263,9 @@ def test_events_migration_creates_hierarchical_schema_after_dev_wipe(
                     text(
                         """\
                         INSERT INTO events (
-                            chat_id, telegram_message_id, parent_id, tags, event_date, data
+                            message_id, parent_id, tags, event_date, data
                         ) VALUES (
-                            999, 1, NULL, ARRAY['x'], DATE '2026-01-01', '{}'::jsonb
+                            999, NULL, ARRAY['x'], DATE '2026-01-01', '{}'::jsonb
                         )
                         """
                     )
@@ -267,9 +273,7 @@ def test_events_migration_creates_hierarchical_schema_after_dev_wipe(
 
             count = connection.execute(text("SELECT count(*) FROM events")).scalar()
             assert count == 2
-            connection.execute(
-                text("DELETE FROM messages WHERE chat_id = 42 AND telegram_message_id = 1")
-            )
+            connection.execute(text("DELETE FROM messages WHERE id = :mid"), {"mid": message_id})
             count = connection.execute(text("SELECT count(*) FROM events")).scalar()
             assert count == 0, "deleting the message must cascade to its events"
     finally:

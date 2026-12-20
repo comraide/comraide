@@ -91,7 +91,7 @@ EMPTY_SHELL_VARS = " | DATABASE_URL= POSTGRES_PASSWORD="
 
 
 def new_env_input(compose_database: bool = True) -> str:
-    answers = ["secret-token", ""]
+    answers = ["secret-token", "comraide_test_bot", ""]
     if compose_database:
         answers.append("")
     answers.extend(
@@ -102,6 +102,7 @@ def new_env_input(compose_database: bool = True) -> str:
             "model-name",
             "",
             "comraide.example.com",
+            "app.example.com",
             "ops@example.com",
             "",
         ]
@@ -111,6 +112,7 @@ def new_env_input(compose_database: bool = True) -> str:
 
 def existing_env() -> str:
     return """TELEGRAM_BOT_TOKEN="token"
+TELEGRAM_BOT_USERNAME="comraide_test_bot"
 DATABASE_URL="postgresql+psycopg://user:pass@external.example.com:5432/comraide"
 POSTGRES_PASSWORD="notusednotused"
 TIMEZONE="UTC"
@@ -120,6 +122,7 @@ OPENAI_MODEL="model"
 WEB_SESSION_SECRET="secret"
 WEB_COOKIE_SECURE=true
 WEB_DOMAIN="comraide.example.com"
+USER_WEB_DOMAIN="app.example.com"
 TRAEFIK_ACME_EMAIL="ops@example.com"
 COMPOSE_PROFILES=tls
 """
@@ -127,6 +130,7 @@ COMPOSE_PROFILES=tls
 
 def existing_compose_env() -> str:
     return """TELEGRAM_BOT_TOKEN="token"
+TELEGRAM_BOT_USERNAME="comraide_test_bot"
 POSTGRES_PASSWORD="notusednotused"
 TIMEZONE="UTC"
 OPENAI_BASE_URL="https://api.openai.com/v1"
@@ -135,6 +139,7 @@ OPENAI_MODEL="model"
 WEB_SESSION_SECRET="secret"
 WEB_COOKIE_SECURE=true
 WEB_DOMAIN="comraide.example.com"
+USER_WEB_DOMAIN="app.example.com"
 TRAEFIK_ACME_EMAIL="ops@example.com"
 COMPOSE_PROFILES=compose-db,tls
 """
@@ -158,8 +163,10 @@ def test_deploy_downloads_compose_creates_env_and_starts_fresh_stack(tmp_path: P
     assert (tmp_path / "compose.yaml").exists()
     env_text = (tmp_path / ".env").read_text()
     assert 'TELEGRAM_BOT_TOKEN="secret-token"' in env_text
+    assert 'TELEGRAM_BOT_USERNAME="comraide_test_bot"' in env_text
     assert 'WEB_COOKIE_SECURE=true' in env_text
     assert 'WEB_DOMAIN="comraide.example.com"' in env_text
+    assert 'USER_WEB_DOMAIN="app.example.com"' in env_text
     assert 'COMPOSE_PROFILES=compose-db,tls' in env_text
     assert "DATABASE_URL" not in env_text
 
@@ -169,7 +176,7 @@ def test_deploy_downloads_compose_creates_env_and_starts_fresh_stack(tmp_path: P
     compose_prefix = "compose --profile tls --profile compose-db"
     assert "pull example/app:test" + EMPTY_SHELL_VARS in commands
     assert f"{compose_prefix} run --rm migrate" + EMPTY_SHELL_VARS in commands
-    up_command = f"{compose_prefix} up --detach --no-build --no-deps bot web"
+    up_command = f"{compose_prefix} up --detach --no-build --no-deps bot web userweb"
     assert up_command + EMPTY_SHELL_VARS in commands
     assert f"{compose_prefix} up --detach --no-build traefik" + EMPTY_SHELL_VARS in commands
     assert not any("--force-recreate" in command for command in commands)
@@ -186,7 +193,7 @@ def test_deploy_external_database_restarts_running_application(tmp_path: Path) -
     compose_prefix = "compose --profile tls"
     migrate_command = f"{compose_prefix} run --rm --no-deps migrate" + EMPTY_SHELL_VARS
     up_flags = "up --detach --no-build --no-deps --force-recreate"
-    restart_command = f"{compose_prefix} {up_flags} bot web" + EMPTY_SHELL_VARS
+    restart_command = f"{compose_prefix} {up_flags} bot web userweb" + EMPTY_SHELL_VARS
     assert migrate_command in commands
     assert restart_command in commands
     assert not any(command.startswith("compose --profile tls pull db") for command in commands)
@@ -220,6 +227,7 @@ def test_deploy_overwrites_env_after_confirmation(tmp_path: Path) -> None:
     assert backups[0].read_text() == original
     env_text = (tmp_path / ".env").read_text()
     assert 'TELEGRAM_BOT_TOKEN="secret-token"' in env_text
+    assert 'TELEGRAM_BOT_USERNAME="comraide_test_bot"' in env_text
     assert f'DATABASE_URL="{database_url}"' in env_text
     assert "\nCOMPOSE_PROFILES=tls\n" in env_text
     assert "Wrote a new .env; previous copy is" in result.stdout

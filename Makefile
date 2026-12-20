@@ -6,7 +6,7 @@ export COMRAIDE_TEST_DATABASE_URL
 COMRAIDE_ENV_FILE ?= .env.dev
 export COMRAIDE_ENV_FILE
 
-.PHONY: setup migrate test check security eval compose-config bot web dev-frontend dev
+.PHONY: setup migrate test check security eval compose-config bot web dev-admin-ui dev
 
 setup:
 	uv python install 3.15
@@ -21,6 +21,7 @@ test:
 check:
 	uv run ruff check .
 	uv run mypy
+	uv run lint-imports
 	uv run coverage erase
 	uv run coverage run -m pytest
 	uv run coverage report --fail-under=80
@@ -41,13 +42,13 @@ compose-config:
 	docker compose config --quiet
 
 bot:
-	uv run python -m comraide
+	uv run python -m comraide.telegram
 
 web:
-	uv run python -m comraide.interfaces.web
+	uv run python -m comraide.admin
 
-dev-frontend:
-	cd frontend && npm run dev
+dev-admin-ui:
+	cd admin-ui && npm run dev
 
 dev:
 	uv run python scripts/dev.py

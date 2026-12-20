@@ -5,8 +5,8 @@ from importlib.resources import files
 from babel.messages.catalog import Catalog, Message
 from babel.messages.pofile import read_po
 
-import comraide.shared.i18n as i18n
-from comraide.shared.i18n import (
+import comraide.core.shared.i18n as i18n
+from comraide.core.shared.i18n import (
     catalog_plural,
     catalog_text,
     normalize_language_code,
@@ -16,7 +16,7 @@ from comraide.shared.i18n import (
 
 def _catalog(locale: str) -> Catalog:
     resource = (
-        files("comraide.shared")
+        files("comraide.core.shared")
         .joinpath("locales")
         .joinpath(locale)
         .joinpath("LC_MESSAGES")

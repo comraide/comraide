@@ -6,9 +6,9 @@ from types import SimpleNamespace
 import pytest
 from openai import APITimeoutError
 
-from comraide.domain.extraction import ExtractionError, ExtractionInput
-from comraide.domain.memory import UserFact
-from comraide.infrastructure.llm import OpenAIEventExtractor
+from comraide.core.domain.extraction import ExtractionError, ExtractionInput
+from comraide.core.domain.memory import UserFact
+from comraide.intelligence.llm import OpenAIEventExtractor
 
 
 def make_extractor(*, structured_output: bool = True) -> OpenAIEventExtractor:

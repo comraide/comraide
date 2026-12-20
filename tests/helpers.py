@@ -4,13 +4,14 @@ from datetime import UTC, datetime, timedelta
 
 from aiogram.types import CallbackQuery, Chat, Message, Update, User
 
-from comraide.domain.extraction import (
+from comraide.core.domain.channels import ChannelType
+from comraide.core.domain.extraction import (
     ExtractionError,
     ExtractionInput,
     ExtractionResult,
     validate_extraction_payload,
 )
-from comraide.domain.ports import SentMessageInfo, TelegramSendError
+from comraide.core.domain.ports import DeliveryError, SentMessageInfo
 
 USER_ID = 42
 CHAT_ID = 42
@@ -153,36 +154,38 @@ class FakeSender:
     async def send_message(
         self,
         *,
-        chat_id: int,
+        channel_type: ChannelType,
+        channel_external_id: int | None,
         text: str,
         keyboard: object = None,
     ) -> SentMessageInfo:
         if self.fail_next:
             self.fail_next = False
-            raise TelegramSendError("injected send failure")
+            raise DeliveryError("injected send failure")
         self.sent_texts.append(text)
-        self.sent_chat_ids.append(chat_id)
+        self.sent_chat_ids.append(channel_external_id or 0)
         self.sent_keyboards.append(keyboard)
         self._next_id += 1
         sent_at = datetime(2026, 1, 1, tzinfo=UTC) + timedelta(seconds=self._next_id)
         return SentMessageInfo(
-            telegram_message_id=self._next_id,
+            message_external_id=self._next_id,
             sent_at=sent_at,
             body=text,
         )
 
-    async def answer_callback_query(self, *, callback_query_id: str, text: str) -> None:
+    async def answer_interaction(self, *, interaction_id: str, text: str) -> None:
         self.callback_answers.append(text)
 
     async def edit_message_text(
         self,
         *,
-        chat_id: int,
-        message_id: int,
+        channel_type: ChannelType,
+        channel_external_id: int | None,
+        message_external_id: int,
         text: str,
         keyboard: object = None,
     ) -> None:
-        self.edits.append((message_id, text, keyboard))
+        self.edits.append((message_external_id, text, keyboard))
 
 
 def make_telegram_message(
