@@ -59,7 +59,6 @@ class WebServerSettings(SettingsBase):
 
 class TelegramChannelSettings(SettingsBase):
     telegram_bot_token:    str            = Field(min_length=1)
-    telegram_bot_username: str | None     = None
     allowed_user_ids:      AllowedUserIds = frozenset()
 
     @field_validator("allowed_user_ids", mode="before")

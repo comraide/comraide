@@ -26,7 +26,9 @@ mkdir comraide && cd comraide
 curl -fsSL https://comraide.org/deploy.sh | bash
 ```
 
-The installer asks you a few questions — the bot token and username, your timezone, the AI endpoint details, the two domain names, and whether it should run the database for you (answer yes unless you already have a PostgreSQL database). Then it downloads everything, obtains HTTPS certificates automatically and starts the application.
+The installer asks you a few questions — the bot token, your timezone, the AI endpoint details, the two domain names, and whether it should run the database for you (answer yes unless you already have a PostgreSQL database). Then it downloads everything, obtains HTTPS certificates automatically and starts the application.
+
+The user interface signs users in with their Telegram account through OpenID Connect. This needs one manual step in the [@BotFather](https://t.me/BotFather) mini app: select your bot, open **Login Widget** and use **Switch to OpenID Connect Login** if it is not done yet — BotFather then shows the client id and client secret and lets you register Allowed URLs. Register the user-interface origin and its callback — `https://your-user-domain` and `https://your-user-domain/api/auth/telegram/callback`. The installer asks you for the client secret (which is different from the bot token); the final deployment report reminds you of the exact URLs to register.
 
 When it finishes, create your admin account for the web interface:
 
@@ -51,7 +53,7 @@ Now open `https://your-domain` in a browser to reach the admin interface, and op
 - Answers in your language. English, Russian and Spanish are included; `/language` shows the choices.
 - Commands: `/list` shows recent records for a category and date range, `/stats` shows counts and totals, `/reminders` manages active reminders, `/retry` re-queues a message whose analysis failed, `/help` explains usage.
 - Supports several users on one installation, each seeing only their own data; access can be restricted to chosen Telegram user IDs.
-- A user web interface (on the user domain) where you sign in with your Telegram account — no password — and read your entire journal as a messenger-style transcript, in your language. Writing from the browser is planned for a future version.
+- A user web interface (on the user domain) where you sign in with your Telegram account through OpenID Connect — no password — and read your entire journal as a messenger-style transcript, in your language. Writing from the browser is planned for a future version.
 - A web admin interface (on the admin domain) lets the operator browse users and their full history with parsed events, and manage admin accounts.
 
 Honest limitations: only text is understood — photos, voice messages and files are ignored. There are no charts, no advice and no unit conversion. Deleting a message in Telegram does not delete the stored copy. Groups are not supported.

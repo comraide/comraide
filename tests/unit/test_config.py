@@ -74,6 +74,7 @@ def test_component_settings_validate_only_their_own_environment() -> None:
         _env_file=None,
         database_url="postgresql+psycopg://user:pass@localhost:5432/db",
         telegram_bot_token="token",
+        telegram_oidc_client_secret="oidc-secret",
     )
     assert userweb.telegram_bot_token == "token"
     assert not hasattr(userweb, "openai_model")

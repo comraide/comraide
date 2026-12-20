@@ -78,7 +78,7 @@ services:
       - "127.0.0.1:8080:8000"
     labels:
       - traefik.enable=true
-      - 'traefik.http.routers.comraide-web.rule=Host(`${WEB_DOMAIN:-localhost}`)'
+      - 'traefik.http.routers.comraide-web.rule=Host(`${ADMIN_WEB_DOMAIN:-localhost}`)'
       - traefik.http.routers.comraide-web.entrypoints=websecure
       - traefik.http.routers.comraide-web.tls.certresolver=letsencrypt
       - traefik.http.services.comraide-web.loadbalancer.server.port=8000
@@ -94,6 +94,9 @@ services:
       WEB_HOST: 0.0.0.0
       WEB_PORT: "8000"
       WEB_STATIC_DIR: /app/user-ui-dist
+      # TLS terminates at Traefik, so the public origin cannot be derived from
+      # the request; it is required for the sign-in callback registration.
+      WEB_PUBLIC_ORIGIN: ${WEB_PUBLIC_ORIGIN:-https://${USER_WEB_DOMAIN}}
     depends_on:
       migrate:
         condition: service_completed_successfully

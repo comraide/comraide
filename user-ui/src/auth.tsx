@@ -1,12 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { fetchMe, signInWithTelegram, signOut } from './api';
-import type { TelegramAuthPayload, UserInfo } from './api';
+import { fetchMe, signOut } from './api';
+import type { UserInfo } from './api';
 
 interface AuthState {
   user: UserInfo | null;
   loading: boolean;
-  signIn: (payload: TelegramAuthPayload) => Promise<void>;
   signOut: () => Promise<void>;
   refresh: () => Promise<void>;
 }
@@ -29,18 +28,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     refresh().finally(() => setLoading(false));
   }, [refresh]);
 
-  const signIn = useCallback(async (payload: TelegramAuthPayload) => {
-    setUser(await signInWithTelegram(payload));
-  }, []);
-
   const doSignOut = useCallback(async () => {
     await signOut();
     setUser(null);
   }, []);
 
   const value = useMemo(
-    () => ({ user, loading, signIn, signOut: doSignOut, refresh }),
-    [user, loading, signIn, doSignOut, refresh],
+    () => ({ user, loading, signOut: doSignOut, refresh }),
+    [user, loading, doSignOut, refresh],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

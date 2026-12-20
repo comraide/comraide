@@ -9,6 +9,7 @@ USER_SESSION_COOKIE_NAME = "comraide_user_session"
 SESSION_MAX_AGE_SECONDS = 7 * 24 * 60 * 60
 _SIGNER_SALT = "comraide-admin-session-v1"
 _USER_SIGNER_SALT = "comraide-user-session-v1"
+_OIDC_FLOW_SALT = "comraide-oidc-flow-v1"
 
 _password_hasher = PasswordHasher()
 
@@ -68,3 +69,15 @@ def load_user_session(serializer: URLSafeTimedSerializer, value: str) -> int | N
     if not isinstance(user_id, int) or user_id <= 0:
         return None
     return user_id
+
+
+OIDC_FLOW_COOKIE_NAME = "comraide_oidc_flow"
+
+
+def make_oidc_flow_serializer(secret: str) -> URLSafeTimedSerializer:
+    """Signer for the short-lived cross-redirect sign-in flow state cookie.
+
+    Deliberately distinct from the session salt so a session cookie can never
+    pass as flow state or the reverse.
+    """
+    return URLSafeTimedSerializer(secret_key=secret, salt=_OIDC_FLOW_SALT)

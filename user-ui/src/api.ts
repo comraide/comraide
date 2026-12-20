@@ -19,16 +19,6 @@ export interface TranscriptMessage {
   channel_type: string;
 }
 
-export interface TelegramAuthPayload {
-  id: number;
-  first_name?: string;
-  last_name?: string;
-  username?: string;
-  photo_url?: string;
-  auth_date: number;
-  hash: string;
-}
-
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
     credentials: 'same-origin',
@@ -45,17 +35,6 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export function fetchUiStrings(): Promise<UiStrings> {
   return request<UiStrings>('/api/i18n');
-}
-
-export function fetchTelegramConfig(): Promise<{ bot_username: string | null }> {
-  return request('/api/auth/config');
-}
-
-export function signInWithTelegram(payload: TelegramAuthPayload): Promise<UserInfo> {
-  return request<UserInfo>('/api/auth/telegram', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
 }
 
 export function fetchMe(): Promise<UserInfo> {

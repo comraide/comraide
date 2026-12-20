@@ -107,9 +107,9 @@ validate_database_url() {
 validate_domain() {
     local value=$1
     local label='[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
-    ((${#value} <= 253)) || fail 'WEB_DOMAIN is too long'
-    [[ $value == *.* ]] || fail 'WEB_DOMAIN must be a public DNS name, not a plain local hostname'
-    [[ $value =~ ^${label}(\.${label})*$ ]] || fail 'WEB_DOMAIN must be a DNS hostname without scheme or path'
+    ((${#value} <= 253)) || fail 'ADMIN_WEB_DOMAIN is too long'
+    [[ $value == *.* ]] || fail 'ADMIN_WEB_DOMAIN must be a public DNS name, not a plain local hostname'
+    [[ $value =~ ^${label}(\.${label})*$ ]] || fail 'ADMIN_WEB_DOMAIN must be a DNS hostname without scheme or path'
 }
 
 validate_email() {
@@ -179,7 +179,7 @@ download_compose() {
 
 write_env_file() {
     local telegram_bot_token=$1
-    local telegram_bot_username=$2
+    local telegram_oidc_client_secret=$2
     local allowed_user_ids=$3
     local database_url=$4
     local postgres_password=$5
@@ -200,7 +200,7 @@ write_env_file() {
         umask 077
         {
             printf 'TELEGRAM_BOT_TOKEN=%s\n' "$(dotenv_quote "$telegram_bot_token")"
-            printf 'TELEGRAM_BOT_USERNAME=%s\n' "$(dotenv_quote "$telegram_bot_username")"
+            printf 'TELEGRAM_OIDC_CLIENT_SECRET=%s\n' "$(dotenv_quote "$telegram_oidc_client_secret")"
             printf 'ALLOWED_USER_IDS=%s\n' "$(dotenv_quote "$allowed_user_ids")"
             if [[ -n $database_url ]]; then
                 printf 'DATABASE_URL=%s\n' "$(dotenv_quote "$database_url")"
@@ -221,7 +221,7 @@ write_env_file() {
             printf 'LOG_LEVEL=INFO\n'
             printf 'WEB_SESSION_SECRET=%s\n' "$(dotenv_quote "$web_session_secret")"
             printf 'WEB_COOKIE_SECURE=true\n'
-            printf 'WEB_DOMAIN=%s\n' "$(dotenv_quote "$web_domain")"
+            printf 'ADMIN_WEB_DOMAIN=%s\n' "$(dotenv_quote "$web_domain")"
             printf 'USER_WEB_DOMAIN=%s\n' "$(dotenv_quote "$user_web_domain")"
             printf 'TRAEFIK_ACME_EMAIL=%s\n' "$(dotenv_quote "$traefik_acme_email")"
             printf 'COMPOSE_PROFILES=%s\n' "$compose_profiles"
@@ -235,7 +235,7 @@ write_env_file() {
 collect_new_env() {
     local database_mode=$1
     local external_database_url=${2-}
-    local telegram_bot_token telegram_bot_username allowed_user_ids postgres_password database_url timezone
+    local telegram_bot_token telegram_oidc_client_secret allowed_user_ids postgres_password database_url timezone
     local openai_base_url openai_api_key openai_model structured_output
     local web_session_secret web_domain user_web_domain traefik_acme_email compose_profiles
 
@@ -243,9 +243,9 @@ collect_new_env() {
     require_nonempty "$telegram_bot_token" 'Telegram bot token'
     validate_not_placeholder "$telegram_bot_token" 'TELEGRAM_BOT_TOKEN'
 
-    telegram_bot_username=$(prompt_value 'Telegram bot username without the leading @' '')
-    require_nonempty "$telegram_bot_username" 'Telegram bot username'
-    [[ $telegram_bot_username =~ ^[A-Za-z0-9_]{5,32}$ ]] || fail 'TELEGRAM_BOT_USERNAME must be a valid Telegram username without the leading @'
+    telegram_oidc_client_secret=$(prompt_secret 'OpenID Connect client secret from @BotFather Login Widget')
+    require_nonempty "$telegram_oidc_client_secret" 'OpenID Connect client secret'
+    validate_not_placeholder "$telegram_oidc_client_secret" 'TELEGRAM_OIDC_CLIENT_SECRET'
 
     allowed_user_ids=$(prompt_value 'Allowed numeric Telegram user IDs, comma-separated; empty allows everyone' '')
     validate_allowed_user_ids "$allowed_user_ids"
@@ -295,7 +295,7 @@ collect_new_env() {
     web_session_secret=$(random_token 64)
     write_env_file \
         "$telegram_bot_token" \
-        "$telegram_bot_username" \
+        "$telegram_oidc_client_secret" \
         "$allowed_user_ids" \
         "$database_url" \
         "$postgres_password" \
@@ -317,20 +317,20 @@ validate_existing_env() {
 
     for key in \
         TELEGRAM_BOT_TOKEN \
-        TELEGRAM_BOT_USERNAME \
+        TELEGRAM_OIDC_CLIENT_SECRET \
         TIMEZONE \
         OPENAI_BASE_URL \
         OPENAI_API_KEY \
         OPENAI_MODEL \
         WEB_SESSION_SECRET \
-        WEB_DOMAIN \
+        ADMIN_WEB_DOMAIN \
         USER_WEB_DOMAIN \
         TRAEFIK_ACME_EMAIL; do
         value=$(require_env_value "$key")
         validate_not_placeholder "$value" "$key"
     done
 
-    validate_domain "$(require_env_value WEB_DOMAIN)"
+    validate_domain "$(require_env_value ADMIN_WEB_DOMAIN)"
     validate_domain "$(require_env_value USER_WEB_DOMAIN)"
     validate_email "$(require_env_value TRAEFIK_ACME_EMAIL)"
 
@@ -477,6 +477,11 @@ main() {
     compose up --detach --no-build traefik
 
     info 'Deployment completed.'
+    info 'User sign-in requires one-time setup in the @BotFather mini app: select the'
+    info 'bot, open Login Widget and use "Switch to OpenID Connect Login" if not done yet.'
+    info 'Register the interface origin (https://<user-domain>) and its callback'
+    info '(https://<user-domain>/api/auth/telegram/callback) as Allowed URLs there.'
+    info 'The client secret shown there is the TELEGRAM_OIDC_CLIENT_SECRET this installer asked for.'
     compose ps
 }
 

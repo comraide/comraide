@@ -5,7 +5,11 @@ from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.staticfiles import StaticFiles
 
-from comraide.core.shared.security import generate_session_secret, make_user_session_serializer
+from comraide.core.shared.security import (
+    generate_session_secret,
+    make_oidc_flow_serializer,
+    make_user_session_serializer,
+)
 from comraide.storage.database import (
     create_engine_for_url,
     create_session_factory,
@@ -14,6 +18,7 @@ from comraide.storage.repositories import uow_factory
 from comraide.userweb import auth, i18n, messages
 from comraide.userweb.config import UserwebSettings, get_userweb_settings
 from comraide.userweb.deps import UserWebState
+from comraide.userweb.oidc import LiveOidcClient, OidcClient, map_telegram_claims, telegram_provider
 
 DEFAULT_STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -24,6 +29,7 @@ def create_app(
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     session_secret: str | None = None,
     static_dir: Path | None = None,
+    oidc_clients: dict[str, OidcClient] | None = None,
 ) -> FastAPI:
     if settings is None:
         settings = get_userweb_settings()
@@ -31,6 +37,12 @@ def create_app(
         engine = create_engine_for_url(settings.database_url)
         session_factory = create_session_factory(engine)
     secret = session_secret or settings.web_session_secret or generate_session_secret()
+    if oidc_clients is None:
+        provider = telegram_provider(
+            bot_token=settings.telegram_bot_token,
+            client_secret=settings.telegram_oidc_client_secret,
+        )
+        oidc_clients = {provider.key: LiveOidcClient(provider, map_telegram_claims)}
 
     application = FastAPI(
         title="comraide-userweb",
@@ -41,10 +53,11 @@ def create_app(
     application.state.userweb = UserWebState(
         uow_factory=uow_factory(session_factory),
         serializer=make_user_session_serializer(secret),
+        flow_serializer=make_oidc_flow_serializer(secret),
         cookie_secure=settings.web_cookie_secure,
-        bot_token=settings.telegram_bot_token,
-        bot_username=settings.telegram_bot_username,
         allowed_user_ids=settings.allowed_user_ids,
+        oidc_clients=oidc_clients,
+        public_origin=settings.web_public_origin,
     )
 
     application.include_router(auth.router)

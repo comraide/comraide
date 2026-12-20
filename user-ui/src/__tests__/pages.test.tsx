@@ -27,47 +27,38 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('SignInPage', () => {
-  it('injects the telegram widget with the configured bot username', async () => {
-    const fetchMock = vi.spyOn(globalThis, 'fetch');
-    fetchMock.mockImplementation((input) => {
-      const url = String(input);
-      if (url === '/api/auth/config') {
-        return Promise.resolve(jsonResponse({ bot_username: 'comraide_test_bot' }));
-      }
-      return Promise.resolve(jsonResponse({ detail: 'unauthorized' }, 401));
-    });
-
-    const { container } = render(
+  it('renders the telegram sign-in link to the backend flow', () => {
+    window.history.replaceState(null, '', '/');
+    render(
       <MemoryRouter>
-        <AuthProvider>
-          <SignInPage />
-        </AuthProvider>
+        <SignInPage />
+      </MemoryRouter>,
+    );
+
+    const link = screen.getByRole('link', { name: /sign in with telegram/i });
+    expect(link).toHaveAttribute('href', '/api/auth/telegram/start');
+  });
+
+  it('shows the access-denied notice from the callback error redirect', async () => {
+    window.history.replaceState(null, '', '/?auth_error=access_denied');
+    render(
+      <MemoryRouter>
+        <SignInPage />
       </MemoryRouter>,
     );
 
     await waitFor(() => {
-      const script = container.querySelector('script[data-telegram-login]');
-      expect(script).not.toBeNull();
-      expect(script?.getAttribute('data-telegram-login')).toBe('comraide_test_bot');
-      expect(script?.getAttribute('data-onauth')).toBe('onTelegramAuth(user)');
+      expect(screen.getByText(/not allowed/i)).toBeInTheDocument();
     });
+    // The error parameter is consumed so a refresh does not repeat the notice.
+    expect(window.location.search).not.toContain('auth_error');
   });
 
-  it('shows a failure notice when no bot username is configured', async () => {
-    const fetchMock = vi.spyOn(globalThis, 'fetch');
-    fetchMock.mockImplementation((input) => {
-      const url = String(input);
-      if (url === '/api/auth/config') {
-        return Promise.resolve(jsonResponse({ bot_username: null }));
-      }
-      return Promise.resolve(jsonResponse({ detail: 'unauthorized' }, 401));
-    });
-
+  it('shows the generic failure notice for a failed sign-in exchange', async () => {
+    window.history.replaceState(null, '', '/?auth_error=signin_failed');
     render(
       <MemoryRouter>
-        <AuthProvider>
-          <SignInPage />
-        </AuthProvider>
+        <SignInPage />
       </MemoryRouter>,
     );
 
