@@ -35,7 +35,10 @@ export function LoginPage() {
         onSubmit={handleSubmit}
         className="w-full max-w-sm rounded-lg border border-slate-800 bg-slate-900 p-6"
       >
-        <h1 className="mb-6 text-lg font-semibold text-slate-100">Comraide Admin</h1>
+        <div className="mb-6 flex items-center gap-3">
+          <img src="/logo.png" alt="" className="h-12 w-12" />
+          <h1 className="text-lg font-semibold text-slate-100">Comraide Admin</h1>
+        </div>
         <label className="mb-1 block text-sm text-slate-400" htmlFor="email">
           Email
         </label>

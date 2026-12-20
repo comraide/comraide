@@ -20,7 +20,8 @@ export function Layout() {
       <header className="border-b border-slate-800 bg-slate-900">
         <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3">
           <nav className="flex items-center gap-2">
-            <span className="mr-4 text-sm font-semibold tracking-wide text-slate-100">
+            <span className="mr-4 flex items-center gap-2 text-sm font-semibold tracking-wide text-slate-100">
+              <img src="/logo.png" alt="" className="h-6 w-6" />
               Comraide Admin
             </span>
             <NavLink to="/users" className={linkClass}>

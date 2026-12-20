@@ -1,17 +1,24 @@
 """Unit tests of the provider-generic OIDC sign-in machinery."""
 
 import base64
+import gzip
+import hashlib
+import hmac as hmac_module
+import json
 import time
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import jwt as pyjwt
 import pytest
-from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from jwt.algorithms import RSAAlgorithm
 
 from comraide.userweb.oidc import (
     AuthProvider,
     ExternalIdentity,
+    HttpJwks,
     LiveOidcClient,
     OidcError,
     authorization_url,
@@ -30,6 +37,7 @@ PROVIDER = AuthProvider(
     client_id="123456789",
     client_secret="secret",
     scope="openid profile telegram:bot_access",
+    id_token_algorithms=("RS256", "ES256", "ES256K", "EdDSA"),
 )
 
 
@@ -41,7 +49,7 @@ class StaticJwks:
     def __init__(self, public_key: object) -> None:
         self._key = public_key
 
-    def get_signing_key_from_jwt(self, token: str) -> object:
+    async def get_signing_key(self, key_id: str) -> object:
         class Key:
             key = self._key
 
@@ -53,8 +61,28 @@ def rsa_keypair() -> tuple[object, object]:
     return private, private.public_key()
 
 
-def sign_token(private_key: object, claims: dict[str, object]) -> str:
-    return pyjwt.encode(claims, private_key, algorithm="RS256")
+def keypair_for_algorithm(algorithm: str) -> tuple[object, object]:
+    if algorithm == "RS256":
+        return rsa_keypair()
+    if algorithm == "ES256":
+        private = ec.generate_private_key(ec.SECP256R1())
+    elif algorithm == "ES256K":
+        private = ec.generate_private_key(ec.SECP256K1())
+    elif algorithm == "EdDSA":
+        private = ed25519.Ed25519PrivateKey.generate()
+    else:
+        raise AssertionError(f"untested algorithm {algorithm}")
+    return private, private.public_key()
+
+
+def sign_token(
+    private_key: object,
+    claims: dict[str, object],
+    algorithm: str = "RS256",
+) -> str:
+    return pyjwt.encode(
+        claims, private_key, algorithm=algorithm, headers={"kid": "test-key-1"}
+    )
 
 
 def valid_claims(private_nonce: str = "nonce-1") -> dict[str, object]:
@@ -136,61 +164,122 @@ def test_map_telegram_claims_rejects_missing_or_invalid_user_id(bad_id: object) 
         map_telegram_claims(claims)
 
 
-def test_verify_id_token_accepts_valid_token() -> None:
+@pytest.mark.asyncio
+async def test_verify_id_token_accepts_valid_token() -> None:
     private, public = rsa_keypair()
     client = make_client()
     client._jwks = StaticJwks(public)  # type: ignore[attr-defined]
-    identity = client._verify_id_token(
+    identity = await client._verify_id_token(
         sign_token(private, valid_claims()), nonce="nonce-1"
     )
     assert identity.user_external_id == 424242
 
 
-def test_verify_id_token_rejects_nonce_mismatch() -> None:
+@pytest.mark.asyncio
+@pytest.mark.parametrize("algorithm", ["RS256", "ES256", "ES256K", "EdDSA"])
+async def test_verify_id_token_accepts_every_telegram_signing_algorithm(
+    algorithm: str,
+) -> None:
+    """BotFather offers exactly these algorithms and publishes matching JWKS keys."""
+    private, public = keypair_for_algorithm(algorithm)
+    client = make_client()
+    client._jwks = StaticJwks(public)  # type: ignore[attr-defined]
+    identity = await client._verify_id_token(
+        sign_token(private, valid_claims(), algorithm=algorithm), nonce="nonce-1"
+    )
+    assert identity.user_external_id == 424242
+
+
+@pytest.mark.asyncio
+async def test_verify_id_token_rejects_hmac_confusion() -> None:
+    """The RSA public key must never be usable as an HMAC secret.
+
+    pyjwt refuses to even encode such a token, so the attack is hand-crafted
+    the way a real attacker would craft it, without pyjwt's guardrails.
+    """
+    _private, public = rsa_keypair()
+    client = make_client()
+    client._jwks = StaticJwks(public)  # type: ignore[attr-defined]
+    pem = public.public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo)
+
+    def segment(payload: dict[str, object]) -> str:
+        raw = json.dumps(payload, separators=(",", ":")).encode()
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+    header = segment({"alg": "HS256", "typ": "JWT", "kid": "test-key-1"})
+    body = segment(valid_claims())
+    signature = hmac_module.new(
+        pem, f"{header}.{body}".encode(), hashlib.sha256
+    ).digest()
+    confused = f"{header}.{body}.{base64.urlsafe_b64encode(signature).rstrip(b'=').decode()}"
+
+    with pytest.raises(OidcError):
+        await client._verify_id_token(confused, nonce="nonce-1")
+
+
+@pytest.mark.asyncio
+async def test_verify_id_token_rejects_algorithm_outside_provider_set() -> None:
+    """Even with a matching RSA key, an unlisted algorithm like RS384 is refused."""
+    private, public = rsa_keypair()
+    client = make_client()
+    client._jwks = StaticJwks(public)  # type: ignore[attr-defined]
+    token = pyjwt.encode(
+        valid_claims(), private, algorithm="RS384", headers={"kid": "test-key-1"}
+    )
+    with pytest.raises(OidcError):
+        await client._verify_id_token(token, nonce="nonce-1")
+
+
+@pytest.mark.asyncio
+async def test_verify_id_token_rejects_nonce_mismatch() -> None:
     private, public = rsa_keypair()
     client = make_client()
     client._jwks = StaticJwks(public)  # type: ignore[attr-defined]
     with pytest.raises(OidcError):
-        client._verify_id_token(sign_token(private, valid_claims()), nonce="other")
+        await client._verify_id_token(sign_token(private, valid_claims()), nonce="other")
 
 
-def test_verify_id_token_rejects_wrong_signing_key() -> None:
+@pytest.mark.asyncio
+async def test_verify_id_token_rejects_wrong_signing_key() -> None:
     private, _public = rsa_keypair()
     _other_private, other_public = rsa_keypair()
     client = make_client()
     client._jwks = StaticJwks(other_public)  # type: ignore[attr-defined]
     with pytest.raises(OidcError):
-        client._verify_id_token(sign_token(private, valid_claims()), nonce="nonce-1")
+        await client._verify_id_token(sign_token(private, valid_claims()), nonce="nonce-1")
 
 
-def test_verify_id_token_rejects_wrong_audience() -> None:
+@pytest.mark.asyncio
+async def test_verify_id_token_rejects_wrong_audience() -> None:
     private, public = rsa_keypair()
     client = make_client()
     client._jwks = StaticJwks(public)  # type: ignore[attr-defined]
     claims = valid_claims()
     claims["aud"] = "someone-else"
     with pytest.raises(OidcError):
-        client._verify_id_token(sign_token(private, claims), nonce="nonce-1")
+        await client._verify_id_token(sign_token(private, claims), nonce="nonce-1")
 
 
-def test_verify_id_token_rejects_wrong_issuer() -> None:
+@pytest.mark.asyncio
+async def test_verify_id_token_rejects_wrong_issuer() -> None:
     private, public = rsa_keypair()
     client = make_client()
     client._jwks = StaticJwks(public)  # type: ignore[attr-defined]
     claims = valid_claims()
     claims["iss"] = "https://evil.example.com"
     with pytest.raises(OidcError):
-        client._verify_id_token(sign_token(private, claims), nonce="nonce-1")
+        await client._verify_id_token(sign_token(private, claims), nonce="nonce-1")
 
 
-def test_verify_id_token_rejects_expired_token() -> None:
+@pytest.mark.asyncio
+async def test_verify_id_token_rejects_expired_token() -> None:
     private, public = rsa_keypair()
     client = make_client()
     client._jwks = StaticJwks(public)  # type: ignore[attr-defined]
     claims = valid_claims()
     claims["exp"] = int(time.time()) - 10
     with pytest.raises(OidcError):
-        client._verify_id_token(sign_token(private, claims), nonce="nonce-1")
+        await client._verify_id_token(sign_token(private, claims), nonce="nonce-1")
 
 
 @pytest.mark.asyncio
@@ -247,3 +336,107 @@ async def test_exchange_rejects_response_without_id_token() -> None:
             code_verifier="v",
             nonce="n",
         )
+
+
+def public_jwk(public_key: object, kid: str = "test-key-1") -> dict[str, object]:
+    document = json.loads(RSAAlgorithm.to_jwk(public_key))
+    document["kid"] = kid
+    document["use"] = "sig"
+    document["alg"] = "RS256"
+    return document
+
+
+def jwks_response(document: dict[str, object], *, gzip_encode: bool = False) -> httpx.Response:
+    body = json.dumps(document).encode()
+    headers = {"content-type": "application/json"}
+    if gzip_encode:
+        body = gzip.compress(body)
+        headers["content-encoding"] = "gzip"
+    return httpx.Response(200, content=body, headers=headers)
+
+
+@pytest.mark.asyncio
+async def test_jwks_fetch_decodes_gzip_compressed_response() -> None:
+    """Regression test: provider edges may answer gzip, which urllib cannot decode."""
+    _private, public = rsa_keypair()
+    document = {"keys": [public_jwk(public)]}
+    jwks = HttpJwks(
+        "https://provider.example.com/jwks.json",
+        http_transport=httpx.MockTransport(
+            lambda request: jwks_response(document, gzip_encode=True)
+        ),
+    )
+    key = await jwks.get_signing_key("test-key-1")
+    assert key.key_id == "test-key-1"
+
+
+@pytest.mark.asyncio
+async def test_jwks_caches_within_ttl() -> None:
+    _private, public = rsa_keypair()
+    document = {"keys": [public_jwk(public)]}
+    requests: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(str(request.url))
+        return jwks_response(document)
+
+    jwks = HttpJwks(
+        "https://provider.example.com/jwks.json",
+        http_transport=httpx.MockTransport(handler),
+    )
+    await jwks.get_signing_key("test-key-1")
+    await jwks.get_signing_key("test-key-1")
+    assert len(requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_jwks_refreshes_once_for_unknown_key_id() -> None:
+    """Key rotation is the normal reason a presented key is not yet cached."""
+    _private, public = rsa_keypair()
+    rotated = {"keys": [public_jwk(public)]}
+    stale = {"keys": [public_jwk(public, kid="old-key")]}
+    answers = [stale, rotated]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return jwks_response(answers.pop(0) if answers else rotated)
+
+    jwks = HttpJwks(
+        "https://provider.example.com/jwks.json",
+        http_transport=httpx.MockTransport(handler),
+    )
+    key = await jwks.get_signing_key("test-key-1")
+    assert key.key_id == "test-key-1"
+
+
+@pytest.mark.asyncio
+async def test_jwks_rejects_key_absent_after_refresh() -> None:
+    _private, public = rsa_keypair()
+    document = {"keys": [public_jwk(public, kid="other-key")]}
+    jwks = HttpJwks(
+        "https://provider.example.com/jwks.json",
+        http_transport=httpx.MockTransport(lambda request: jwks_response(document)),
+    )
+    with pytest.raises(OidcError):
+        await jwks.get_signing_key("test-key-1")
+
+
+@pytest.mark.asyncio
+async def test_jwks_rejects_non_json_response() -> None:
+    jwks = HttpJwks(
+        "https://provider.example.com/jwks.json",
+        http_transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, content=b"<html>error</html>")
+        ),
+    )
+    with pytest.raises(OidcError):
+        await jwks.get_signing_key("any")
+
+
+@pytest.mark.asyncio
+async def test_jwks_rejects_http_error_status() -> None:
+    jwks = HttpJwks(
+        "https://provider.example.com/jwks.json",
+        http_transport=httpx.MockTransport(lambda request: httpx.Response(503)),
+    )
+    with pytest.raises(OidcError):
+        await jwks.get_signing_key("any")

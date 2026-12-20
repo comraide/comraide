@@ -72,7 +72,10 @@ export function MessengerPage() {
   return (
     <div className="flex min-h-screen flex-col bg-slate-950">
       <header className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
-        <h1 className="text-lg font-semibold text-slate-100">{t('webui.app_title')}</h1>
+        <div className="flex items-center gap-2">
+          <img src="/logo.png" alt="" className="h-7 w-7" />
+          <h1 className="text-lg font-semibold text-slate-100">{t('webui.app_title')}</h1>
+        </div>
         <div className="flex items-center gap-3">
           <span className="text-sm text-slate-400">{displayName}</span>
           <button

@@ -23,6 +23,7 @@ TEST_PROVIDER = AuthProvider(
     client_id="123456789",
     client_secret="secret",
     scope="openid profile telegram:bot_access",
+    id_token_algorithms=("RS256", "ES256", "ES256K", "EdDSA"),
 )
 
 
