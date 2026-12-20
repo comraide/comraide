@@ -90,9 +90,10 @@ jobs:
       - name: Audit npm dependencies
         working-directory: admin-ui
         run: npm audit --audit-level=high
-      - name: Typecheck, test and build
+      - name: Lint, typecheck, test and build
         working-directory: admin-ui
         run: |
+          npm run lint
           npm run typecheck
           npm test
           npm run build
@@ -112,9 +113,10 @@ jobs:
       - name: Audit npm dependencies
         working-directory: user-ui
         run: npm audit --audit-level=high
-      - name: Typecheck, test and build
+      - name: Lint, typecheck, test and build
         working-directory: user-ui
         run: |
+          npm run lint
           npm run typecheck
           npm test
           npm run build

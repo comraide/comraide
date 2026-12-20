@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import type { TelegramUser } from '../api';
@@ -22,13 +22,11 @@ export function UsersPage() {
   const [confirmingDeleteId, setConfirmingDeleteId] = useState<number | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
 
-  const reload = async () => {
-    setUsers(await api.listTelegramUsers());
-  };
+  const reload = useCallback(() => api.listTelegramUsers().then(setUsers), []);
 
   useEffect(() => {
     reload().catch(() => setError('failed to load users'));
-  }, []);
+  }, [reload]);
 
   const run = async (userId: number, action: () => Promise<void>) => {
     setBusyId(userId);

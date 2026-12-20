@@ -340,7 +340,7 @@ describe('UsersPage', () => {
 
   it('blocks and unblocks a user through the toggle', async () => {
     let blockedAt: string | null = null;
-    const fetchMock = mockUsersApi([], (url, init) => {
+    const fetchMock = mockUsersApi([], (url) => {
       if (url === '/api/telegram-users') {
         return jsonResponse([{ ...userPayload, blocked_at: blockedAt }]);
       }

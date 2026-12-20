@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { api, ApiError } from '../api';
 import type { Admin } from '../api';
@@ -21,13 +21,11 @@ export function AdminsPage() {
   const [resetPassword, setResetPassword] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
 
-  const reload = async () => {
-    setAdmins(await api.listAdmins());
-  };
+  const reload = useCallback(() => api.listAdmins().then(setAdmins), []);
 
   useEffect(() => {
     reload().catch(() => setError('failed to load admins'));
-  }, []);
+  }, [reload]);
 
   const run = async (action: () => Promise<void>) => {
     setError(null);

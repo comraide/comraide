@@ -252,30 +252,29 @@ export function UserDetailPage() {
   const [user, setUser] = useState<TelegramUser | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
+  const [prevUserId, setPrevUserId] = useState(userId);
+  if (prevUserId !== userId) {
+    setPrevUserId(userId);
     setFacts(null);
-    api
-      .listUserFacts(userId)
-      .then(setFacts)
-      .catch(() => setFacts([]));
     setReminders(null);
-    api
-      .listUserReminders(userId)
-      .then(setReminders)
-      .catch(() => setReminders([]));
     setUser(null);
-    api
-      .getTelegramUser(userId)
-      .then(setUser)
-      .catch(() => setError('failed to load user'));
+    setError(null);
+  }
+  const pageKey = `${userId}/${page}`;
+  const [prevPageKey, setPrevPageKey] = useState(pageKey);
+  if (prevPageKey !== pageKey) {
+    setPrevPageKey(pageKey);
+    setData(null);
+  }
+
+  useEffect(() => {
+    api.listUserFacts(userId).then(setFacts, () => setFacts([]));
+    api.listUserReminders(userId).then(setReminders, () => setReminders([]));
+    api.getTelegramUser(userId).then(setUser, () => setError('failed to load user'));
   }, [userId]);
 
   useEffect(() => {
-    setData(null);
-    api
-      .listUserMessages(userId, page)
-      .then(setData)
-      .catch(() => setError('failed to load messages'));
+    api.listUserMessages(userId, page).then(setData, () => setError('failed to load messages'));
   }, [userId, page]);
 
   const goToPage = (target: number) => {

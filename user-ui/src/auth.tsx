@@ -16,13 +16,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<UserInfo | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const refresh = useCallback(async () => {
-    try {
-      setUser(await fetchMe());
-    } catch {
-      setUser(null);
-    }
-  }, []);
+  const refresh = useCallback(
+    () => fetchMe().then(setUser, () => setUser(null)),
+    [],
+  );
 
   useEffect(() => {
     refresh().finally(() => setLoading(false));

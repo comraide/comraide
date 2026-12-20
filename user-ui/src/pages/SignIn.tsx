@@ -23,28 +23,31 @@ function TelegramLogo({ className }: { className: string }) {
   );
 }
 
-function consumeAuthError(): string | null {
-  const params = new URLSearchParams(window.location.search);
-  const code = params.get('auth_error');
+function readAuthError(): string | null {
+  const code = new URLSearchParams(window.location.search).get('auth_error');
   if (code === null) {
     return null;
+  }
+  return code in ERROR_KEYS ? ERROR_KEYS[code] : ERROR_KEYS.signin_failed;
+}
+
+function clearAuthErrorParam(): void {
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('auth_error') === null) {
+    return;
   }
   params.delete('auth_error');
   const rest = params.toString();
   const clean = rest === '' ? window.location.pathname : `${window.location.pathname}?${rest}`;
   window.history.replaceState(null, '', clean);
-  return code in ERROR_KEYS ? ERROR_KEYS[code] : ERROR_KEYS.signin_failed;
 }
 
 export function SignInPage() {
   const { t } = useI18n();
-  const [error, setError] = useState<string | null>(null);
+  const [error] = useState(readAuthError);
 
   useEffect(() => {
-    const key = consumeAuthError();
-    if (key !== null) {
-      setError(key);
-    }
+    clearAuthErrorParam();
   }, []);
 
   return (
