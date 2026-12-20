@@ -337,7 +337,7 @@ msgid "webui.sign_out"
 msgstr "Cerrar sesión"
 
 msgid "webui.empty_transcript"
-msgstr "Aún no hay mensajes. Escribe al bot en Telegram y tu diario aparecerá aquí."
+msgstr "Aún no hay mensajes. Escribe tu primera entrada del diario abajo."
 
 msgid "webui.load_older"
 msgstr "Cargar mensajes anteriores"
@@ -350,3 +350,30 @@ msgstr "Error al iniciar sesión. Inténtalo de nuevo."
 
 msgid "webui.access_denied"
 msgstr "Esta cuenta no tiene permiso en este despliegue."
+
+msgid "webui.compose_placeholder"
+msgstr "Escribe un mensaje…"
+
+msgid "webui.send"
+msgstr "Enviar"
+
+msgid "webui.edit"
+msgstr "Editar"
+
+msgid "webui.delete"
+msgstr "Eliminar"
+
+msgid "webui.delete_title"
+msgstr "Eliminar este mensaje, la respuesta del sistema y todos los datos extraídos"
+
+msgid "webui.delete_confirm"
+msgstr "¿Eliminar?"
+
+msgid "webui.yes"
+msgstr "Sí"
+
+msgid "webui.cancel"
+msgstr "Cancelar"
+
+msgid "webui.save"
+msgstr "Guardar"

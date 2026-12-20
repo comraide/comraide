@@ -74,13 +74,14 @@ Seven application tables - `users`, `channels`, `messages`, `events`, `user_fact
 |---|---|
 | `id` | BIGINT generated always as identity, primary key |
 | `channel_id` | BIGINT foreign key to `channels.id` |
-| `telegram_message_id` | BIGINT channel-local external message identifier, unique per channel |
+| `external_id` | BIGINT channel-local external message identifier, unique per channel; Telegram allocates its own message ids, web rows take theirs from the `web_external_id_seq` sequence |
 | `direction`, `body` | inbound or outbound, exact text |
 | `sent_at`, `source_changed_at`, `last_update_id` | original TIMESTAMPTZ, effective Telegram edit or send TIMESTAMPTZ, BIGINT update tie-breaker when available |
 | `timezone` | original IANA zone |
 | `status` | pending, ready, ignored or failed |
 | `generation` | integer token for conditional writes, increment on changed input and explicit retry |
 | `reminder_id` | nullable BIGINT foreign key to `reminders.id`, set only on outbound reminder-notification rows, SET NULL on delete |
+| `in_reply_to_id` | nullable BIGINT self-reference to the inbound message an outbound row answers, cascade delete so deleting a message collects the system's answers with it |
 
 `events`:
 
@@ -104,7 +105,7 @@ Seven application tables - `users`, `channels`, `messages`, `events`, `user_fact
 | `cron` | nullable standard five-field cron expression; NULL means one-shot |
 | `next_fire_at` | non-null TIMESTAMPTZ of the next scheduled fire |
 | `timezone` | IANA zone for cron evaluation, captured at creation |
-| `status` | active, cancelled or completed; rows are never deleted so the notification log keeps its references |
+| `status` | active, cancelled or completed; rows are never deleted individually so the notification log keeps its references - they disappear only with their owning message when the user deletes it |
 
 Language preference writes follow the fill-only-if-empty rule for automatic sources: the Telegram `from_user.language_code` value writes `users.language_code` only while it is NULL, NULL never changes anything, and a model-detected non-English message language fills an empty preference with its raw code after successful extraction (detected English never fills). The `/language` inline-keyboard choice writes unconditionally, making manual choices sticky; the automatic option resets the preference to NULL. Extraction-flow replies use the detected message language when a catalog exists for it; command responses, reports, failure messages and extraction prompts use the stored effective locale, with unsupported or absent codes falling back to `en` without rewriting the stored raw value. Only inbound ready rows participate in reporting joins. Store commands, conversations without events and successful bot replies as ignored. This status excludes them from reporting while retaining the transcript. No duplicate transcript in logs. No broad GIN index without a measured query. The hierarchy depth and the parent-child message correspondence are enforced in application code; insertion order comes from the identity column.
 
@@ -114,7 +115,7 @@ Language preference writes follow the fill-only-if-empty rule for automatic sour
 2. Serialize intake in Telegram delivery order. Commit intake before acknowledging or advancing the polling offset. Understand the chosen polling API's acknowledgement and exception behavior. On database failure keep the update retryable. Never acknowledge success to the user before commit.
 3. Upsert atomically by the channel-local external message identifier within the resolved Telegram channel. Compare effective source timestamp first, then update ID for equal timestamps. Reject stale and duplicate deliveries. A newer unchanged edit advances only the source watermark. Preserve original send time and timezone. Accept an edit as first observation if needed. Do not deduplicate by text across different messages.
 4. For changed free text, atomically write body, advance generation, delete the message's events and set pending. For commands invalidate any previous event tree and handle deterministically. Do not repeat side effects on duplicate delivery. A retry must target a failed inbound message belonging to the requesting user in the same chat. Use the Telegram reply target transiently. Record the command and requeue the target in one transaction.
-5. Process pending rows in a bounded in-process loop, including after restart. A single sequential consumer is sufficient. Do not hold a transaction or connection while awaiting the model. Use a fresh async database session per task. Bound request time, output size and retries. Retry transient errors with backoff. Persist failed status after exhaustion. Avoid retry storms.
+5. Process pending rows in a bounded in-process loop, including after restart. The bot process is the single sequential consumer of the pending backlog for every channel: Telegram intake drains inline after commit, web intake never drains in the request and relies on the bot's fixed-cadence drain loop, and concurrent drain triggers skip while one loop is in flight. Do not hold a transaction or connection while awaiting the model. Use a fresh async database session per task. Bound request time, output size and retries. Retry transient errors with backoff. Persist failed status after exhaustion. Avoid retry storms.
 6. Apply success, ignored or failure with a conditional update matching the key, generation and pending status. Discard stale completions silently, including stale failures. Replace the whole event tree atomically in the same transaction: delete existing events, insert parent rows, then their children. Never merge obsolete data. Reply only after a matching commit.
 7. Record returned bot message ID, timestamp and text after a successful send. A send failure cannot invalidate an already committed event. Telegram sends and database commits are separate operations. Document the crash window and avoid claiming exactly-once reply delivery. Keep recovery simple.
 

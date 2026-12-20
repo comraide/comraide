@@ -59,6 +59,7 @@ class TranscriptMessage:
     sent_at: datetime
     status: str
     channel_type: str
+    in_reply_to_id: int | None
 
 
 @dataclass(frozen=True, slots=True)

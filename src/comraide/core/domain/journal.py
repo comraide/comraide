@@ -119,6 +119,21 @@ class InboundUpsertResult:
 
 
 @dataclass(frozen=True, slots=True)
+class OwnedInboundMessage:
+    """One inbound transcript row verified to belong to a user's own channel."""
+
+    message_id: int
+    user_id: int
+    channel_type: ChannelType
+    channel_external_id: int | None
+    message_external_id: int
+    body: str
+    sent_at: datetime
+    timezone: str
+    status: str
+
+
+@dataclass(frozen=True, slots=True)
 class PendingMessage:
     message_id: int
     user_id: int
@@ -141,6 +156,7 @@ class OutboundObservation:
     sent_at: datetime
     timezone: str
     reminder_id: int | None = None
+    in_reply_to_message_id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

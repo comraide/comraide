@@ -343,7 +343,7 @@ msgid "webui.sign_out"
 msgstr "Выйти"
 
 msgid "webui.empty_transcript"
-msgstr "Сообщений пока нет. Напишите боту в Telegram, и ваш дневник появится здесь."
+msgstr "Пока нет сообщений. Напишите первую запись журнала ниже."
 
 msgid "webui.load_older"
 msgstr "Загрузить более ранние сообщения"
@@ -357,3 +357,29 @@ msgstr "Не удалось войти. Попробуйте ещё раз."
 msgid "webui.access_denied"
 msgstr "Этой учётной записи не разрешён доступ к этому развёртыванию."
 
+msgid "webui.compose_placeholder"
+msgstr "Написать сообщение…"
+
+msgid "webui.send"
+msgstr "Отправить"
+
+msgid "webui.edit"
+msgstr "Изменить"
+
+msgid "webui.delete"
+msgstr "Удалить"
+
+msgid "webui.delete_title"
+msgstr "Удалить это сообщение, ответ системы и все извлечённые данные"
+
+msgid "webui.delete_confirm"
+msgstr "Удалить?"
+
+msgid "webui.yes"
+msgstr "Да"
+
+msgid "webui.cancel"
+msgstr "Отмена"
+
+msgid "webui.save"
+msgstr "Сохранить"

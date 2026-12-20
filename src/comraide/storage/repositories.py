@@ -11,7 +11,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import ParamSpec, TypeVar
 
-from sqlalchemy import ColumnElement, Row, Select, delete, func, select, update
+from sqlalchemy import ColumnElement, Row, Select, delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -26,6 +26,7 @@ from comraide.core.domain.journal import (
     MessageStatus,
     OngoingEvent,
     OutboundObservation,
+    OwnedInboundMessage,
     PendingMessage,
     RetryOutcome,
     command_name,
@@ -261,7 +262,7 @@ async def _requeue_failed_target(
         select(MessageRow)
         .where(
             MessageRow.channel_id == channel_id,
-            MessageRow.telegram_message_id == message_external_id,
+            MessageRow.external_id == message_external_id,
             MessageRow.direction == Direction.INBOUND.value,
         )
         .with_for_update()
@@ -315,7 +316,7 @@ async def upsert_inbound(
         pg_insert(MessageRow)
         .values(
             channel_id=channel_id,
-            telegram_message_id=observation.message_external_id,
+            external_id=observation.message_external_id,
             direction=Direction.INBOUND.value,
             body=observation.body,
             sent_at=sent_at,
@@ -332,7 +333,7 @@ async def upsert_inbound(
         select(MessageRow)
         .where(
             MessageRow.channel_id == channel_id,
-            MessageRow.telegram_message_id == observation.message_external_id,
+            MessageRow.external_id == observation.message_external_id,
         )
         .with_for_update()
     )
@@ -408,7 +409,7 @@ async def next_pending(session: AsyncSession) -> PendingMessage | None:
             MessageRow.status == MessageStatus.PENDING.value,
             MessageRow.direction == Direction.INBOUND.value,
         )
-        .order_by(MessageRow.source_changed_at, MessageRow.telegram_message_id)
+        .order_by(MessageRow.source_changed_at, MessageRow.external_id)
         .limit(1)
     )
     pair = result.first()
@@ -538,6 +539,71 @@ async def apply_extraction_failure(
     return applied is not None
 
 
+async def allocate_external_id(session: AsyncSession) -> int:
+    """Mint one channel-local message key for channels without an external authority.
+
+    Telegram allocates message ids itself; web rows take theirs from a single
+    PostgreSQL sequence. The values are unique and monotonic within any channel,
+    which is all the transcript model requires of the channel-local key.
+    """
+    value = await session.scalar(text("SELECT nextval('web_external_id_seq')"))
+    if value is None:
+        raise RuntimeError("web external id sequence returned nothing")
+    return int(value)
+
+
+async def find_owned_inbound(
+    session: AsyncSession,
+    *,
+    user_id: int,
+    message_id: int,
+) -> OwnedInboundMessage | None:
+    """One inbound transcript row owned by the user, or None when absent or foreign."""
+    result = await session.execute(
+        select(MessageRow, ChannelRow)
+        .join(ChannelRow, ChannelRow.id == MessageRow.channel_id)
+        .where(
+            MessageRow.id == message_id,
+            MessageRow.direction == Direction.INBOUND.value,
+            ChannelRow.user_id == user_id,
+        )
+    )
+    pair = result.first()
+    if pair is None:
+        return None
+    row, channel = pair
+    return OwnedInboundMessage(
+        message_id=row.id,
+        user_id=channel.user_id,
+        channel_type=ChannelType(channel.type),
+        channel_external_id=channel.external_id,
+        message_external_id=row.external_id,
+        body=row.body,
+        sent_at=ensure_aware_utc(row.sent_at),
+        timezone=row.timezone,
+        status=row.status,
+    )
+
+
+async def delete_message_and_artifacts(session: AsyncSession, *, message_id: int) -> None:
+    """Remove one message with everything its existence produced.
+
+    Delivered reminder notifications reference their reminder rather than the
+    source message, so they are collected explicitly first; the source row's
+    own delete then cascades to its events (including continuation events of
+    later messages, which are meaningless without their activity), its
+    reminders and the system's answers through the reply link.
+    """
+    await session.execute(
+        delete(MessageRow).where(
+            MessageRow.reminder_id.in_(
+                select(ReminderRow.id).where(ReminderRow.message_id == message_id)
+            )
+        )
+    )
+    await session.execute(delete(MessageRow).where(MessageRow.id == message_id))
+
+
 async def record_outbound(session: AsyncSession, observation: OutboundObservation) -> None:
     sent_at = ensure_aware_utc(observation.sent_at)
     await _ensure_user(
@@ -556,7 +622,7 @@ async def record_outbound(session: AsyncSession, observation: OutboundObservatio
         pg_insert(MessageRow)
         .values(
             channel_id=channel_id,
-            telegram_message_id=observation.message_external_id,
+            external_id=observation.message_external_id,
             direction=Direction.OUTBOUND.value,
             body=observation.body,
             sent_at=sent_at,
@@ -566,6 +632,7 @@ async def record_outbound(session: AsyncSession, observation: OutboundObservatio
             status=MessageStatus.IGNORED.value,
             generation=0,
             reminder_id=observation.reminder_id,
+            in_reply_to_id=observation.in_reply_to_message_id,
         )
         .on_conflict_do_nothing()
     )
@@ -635,7 +702,7 @@ async def list_events(
             .order_by(
                 EventRow.event_date.desc(),
                 MessageRow.sent_at.desc(),
-                MessageRow.telegram_message_id.desc(),
+                MessageRow.external_id.desc(),
             )
         )
     ).all()
@@ -651,7 +718,7 @@ async def list_events(
                 ListedEvent(
                     event_date=event_row.event_date,
                     sent_at=message_row.sent_at,
-                    message_external_id=message_row.telegram_message_id,
+                    message_external_id=message_row.external_id,
                     body=message_row.body,
                 )
             )
@@ -752,7 +819,7 @@ async def transcript_page(
         select(MessageRow)
         .join(ChannelRow, ChannelRow.id == MessageRow.channel_id)
         .where(ChannelRow.user_id == user_id)
-        .order_by(MessageRow.sent_at, MessageRow.telegram_message_id)
+        .order_by(MessageRow.sent_at, MessageRow.external_id)
         .offset(offset)
         .limit(per_page)
     )
@@ -787,7 +854,7 @@ async def transcript_page(
 
     entries = [
         TranscriptEntry(
-            message_external_id=message.telegram_message_id,
+            message_external_id=message.external_id,
             direction=message.direction,
             body=message.body,
             sent_at=message.sent_at,
@@ -824,6 +891,35 @@ async def transcript_batch(
             sent_at=ensure_aware_utc(message.sent_at),
             status=message.status,
             channel_type=channel_type,
+            in_reply_to_id=message.in_reply_to_id,
+        )
+        for message, channel_type in rows
+    ]
+
+
+async def transcript_after(
+    session: AsyncSession,
+    *,
+    user_id: int,
+    after_id: int,
+    limit: int,
+) -> list[TranscriptMessage]:
+    rows = await session.execute(
+        select(MessageRow, ChannelRow.type)
+        .join(ChannelRow, ChannelRow.id == MessageRow.channel_id)
+        .where(ChannelRow.user_id == user_id, MessageRow.id > after_id)
+        .order_by(MessageRow.id)
+        .limit(limit)
+    )
+    return [
+        TranscriptMessage(
+            id=message.id,
+            direction=message.direction,
+            body=message.body,
+            sent_at=ensure_aware_utc(message.sent_at),
+            status=message.status,
+            channel_type=channel_type,
+            in_reply_to_id=message.in_reply_to_id,
         )
         for message, channel_type in rows
     ]
@@ -1155,6 +1251,23 @@ class SqlJournalRepository:
         await record_outbound(self._session, observation)
 
     @_translates_persistence_errors
+    async def allocate_external_id(self) -> int:
+        return await allocate_external_id(self._session)
+
+    @_translates_persistence_errors
+    async def find_owned_inbound(
+        self,
+        *,
+        user_id: int,
+        message_id: int,
+    ) -> OwnedInboundMessage | None:
+        return await find_owned_inbound(self._session, user_id=user_id, message_id=message_id)
+
+    @_translates_persistence_errors
+    async def delete_message_and_artifacts(self, *, message_id: int) -> None:
+        await delete_message_and_artifacts(self._session, message_id=message_id)
+
+    @_translates_persistence_errors
     async def distinct_tags_since(self, *, user_id: int, since: date) -> list[str]:
         return await distinct_tags_since(self._session, user_id=user_id, since=since)
 
@@ -1351,6 +1464,21 @@ class SqlReportingRepository:
             self._session,
             user_id=user_id,
             before_id=before_id,
+            limit=limit,
+        )
+
+    @_translates_persistence_errors
+    async def transcript_after(
+        self,
+        *,
+        user_id: int,
+        after_id: int,
+        limit: int,
+    ) -> list[TranscriptMessage]:
+        return await transcript_after(
+            self._session,
+            user_id=user_id,
+            after_id=after_id,
             limit=limit,
         )
 

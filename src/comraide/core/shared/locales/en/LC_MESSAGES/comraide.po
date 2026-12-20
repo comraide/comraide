@@ -330,7 +330,7 @@ msgid "webui.sign_out"
 msgstr "Sign out"
 
 msgid "webui.empty_transcript"
-msgstr "No messages yet. Write to the bot in Telegram and your journal will appear here."
+msgstr "No messages yet. Write your first journal entry below."
 
 msgid "webui.load_older"
 msgstr "Load older messages"
@@ -343,3 +343,30 @@ msgstr "Sign-in failed. Please try again."
 
 msgid "webui.access_denied"
 msgstr "This account is not allowed on this deployment."
+
+msgid "webui.compose_placeholder"
+msgstr "Write a message…"
+
+msgid "webui.send"
+msgstr "Send"
+
+msgid "webui.edit"
+msgstr "Edit"
+
+msgid "webui.delete"
+msgstr "Delete"
+
+msgid "webui.delete_title"
+msgstr "Delete this message, its answer and all extracted data"
+
+msgid "webui.delete_confirm"
+msgstr "Delete?"
+
+msgid "webui.yes"
+msgstr "Yes"
+
+msgid "webui.cancel"
+msgstr "Cancel"
+
+msgid "webui.save"
+msgstr "Save"

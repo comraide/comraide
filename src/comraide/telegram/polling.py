@@ -13,10 +13,12 @@ from aiogram.exceptions import (
 from aiogram.types import Update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from comraide.core.application.delivery import CompositeSender
 from comraide.core.application.processing import PendingProcessor
 from comraide.core.application.reminders import ReminderScheduler
 from comraide.core.application.replies import ReplyService
 from comraide.core.application.updates import JournalApplication
+from comraide.core.domain.channels import ChannelType
 from comraide.core.domain.ports import EventExtractor, MessageSender, PersistenceError
 from comraide.core.shared.logformat import configure_logging
 from comraide.intelligence.llm import OpenAIEventExtractor
@@ -25,6 +27,7 @@ from comraide.storage.database import (
     create_session_factory,
 )
 from comraide.storage.repositories import uow_factory
+from comraide.storage.web_delivery import WebSender
 from comraide.telegram.config import BotSettings, get_bot_settings
 from comraide.telegram.sender import AiogramTelegramSender
 from comraide.telegram.translation import (
@@ -33,6 +36,8 @@ from comraide.telegram.translation import (
 )
 
 logger = logging.getLogger(__name__)
+
+PENDING_DRAIN_INTERVAL_SECONDS = 2.0
 
 
 def build_application(
@@ -128,6 +133,28 @@ async def polling_loop(
             await asyncio.sleep(error_backoff_seconds)
 
 
+async def drain_loop(
+    *,
+    application: JournalApplication,
+    interval_seconds: float,
+) -> None:
+    """Drain the pending backlog on a fixed cadence.
+
+    Web-originated intake commits without draining because the request must
+    not wait on the model; this loop is the trigger that keeps web messages
+    flowing even when no Telegram traffic arrives. Telegram intake drains
+    inline, so an empty pass is just one cheap indexed read.
+    """
+    while True:
+        try:
+            await application.recover_pending()
+        except PersistenceError:
+            logger.exception("database failure while draining the pending backlog")
+        except Exception:
+            logger.exception("unexpected failure while draining the pending backlog")
+        await asyncio.sleep(interval_seconds)
+
+
 async def reminder_loop(
     *,
     scheduler: ReminderScheduler,
@@ -158,7 +185,13 @@ async def run_bot(settings: BotSettings) -> None:
         max_output_tokens=settings.openai_max_output_tokens,
         structured_output=settings.openai_structured_output,
     )
-    sender = AiogramTelegramSender(bot)
+    sender = CompositeSender(
+        {
+            ChannelType.TELEGRAM: AiogramTelegramSender(bot),
+            ChannelType.WEB: WebSender(session_factory),
+        },
+        interaction_channel=ChannelType.TELEGRAM,
+    )
     application = build_application(
         settings=settings,
         session_factory=session_factory,
@@ -188,6 +221,12 @@ async def run_bot(settings: BotSettings) -> None:
                 reminder_loop(
                     scheduler=scheduler,
                     interval_seconds=settings.reminder_check_interval_seconds,
+                )
+            )
+            tasks.create_task(
+                drain_loop(
+                    application=application,
+                    interval_seconds=PENDING_DRAIN_INTERVAL_SECONDS,
                 )
             )
     finally:

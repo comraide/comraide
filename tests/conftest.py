@@ -157,7 +157,7 @@ async def fetch_messages(
 ) -> list[MessageRow]:
     async with session_factory() as session:
         rows = await session.scalars(
-            select(MessageRow).order_by(MessageRow.telegram_message_id, MessageRow.direction)
+            select(MessageRow).order_by(MessageRow.external_id, MessageRow.direction)
         )
         return list(rows.all())
 

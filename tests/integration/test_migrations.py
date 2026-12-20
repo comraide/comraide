@@ -200,7 +200,7 @@ def test_events_migration_creates_hierarchical_schema_after_dev_wipe(
                 text(
                     """\
                     INSERT INTO messages (
-                        channel_id, telegram_message_id, direction, body,
+                        channel_id, external_id, direction, body,
                         sent_at, source_changed_at, last_update_id, timezone,
                         status, generation
                     ) VALUES (

@@ -80,7 +80,7 @@ class MessageRow(Base):
         ForeignKey("channels.id", ondelete="RESTRICT"),
         nullable=False,
     )
-    telegram_message_id: Mapped[int]        = mapped_column(BigInteger, nullable=False)
+    external_id:         Mapped[int]        = mapped_column(BigInteger, nullable=False)
     direction:           Mapped[str]        = mapped_column(String(16), nullable=False)
     body:                Mapped[str]        = mapped_column(Text, nullable=False)
     sent_at:             Mapped[datetime]   = mapped_column(
@@ -105,6 +105,11 @@ class MessageRow(Base):
         ForeignKey("reminders.id", ondelete="SET NULL"),
         nullable=True,
     )
+    in_reply_to_id:      Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey("messages.id", ondelete="CASCADE"),
+        nullable=True,
+    )
 
     __table_args__ = (
         CheckConstraint("direction IN ('inbound', 'outbound')", name="messages_direction_check"),
@@ -112,7 +117,7 @@ class MessageRow(Base):
             "status IN ('pending', 'ready', 'ignored', 'failed')", name="messages_status_check"
         ),
         UniqueConstraint(
-            "channel_id", "telegram_message_id", name="messages_channel_message_key"
+            "channel_id", "external_id", name="messages_channel_message_key"
         ),
     )
 

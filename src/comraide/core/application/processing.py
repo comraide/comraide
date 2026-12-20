@@ -124,14 +124,21 @@ class PendingProcessor:
         self._replies = replies
         self._max_retries = max_retries
         self._backoff_seconds = backoff_seconds
+        self._drain_lock = asyncio.Lock()
 
     async def drain_pending(self) -> None:
-        while True:
-            async with self._uow_factory() as uow:
-                pending = await uow.journal.next_pending()
-            if pending is None:
-                return
-            await self.process_message(pending)
+        # Single sequential consumer: one drain loop per process. A concurrent
+        # trigger skips because the in-flight loop picks up everything committed
+        # before its final poll; the periodic trigger covers the tail race.
+        if self._drain_lock.locked():
+            return
+        async with self._drain_lock:
+            while True:
+                async with self._uow_factory() as uow:
+                    pending = await uow.journal.next_pending()
+                if pending is None:
+                    return
+                await self.process_message(pending)
 
     async def process_message(self, pending: PendingMessage) -> None:
         reference_datetime = local_reference_datetime(pending.sent_at, pending.timezone)
@@ -190,6 +197,7 @@ class PendingProcessor:
                 channel_external_id=pending.channel_external_id,
                 user_id=pending.user_id,
                 text=extraction_failure_text(pending.locale),
+                in_reply_to_message_id=pending.message_id,
             )
             return
 
@@ -281,4 +289,5 @@ class PendingProcessor:
             user_id=pending.user_id,
             text=text,
             keyboard=_finish_keyboard(still_open),
+            in_reply_to_message_id=pending.message_id,
         )

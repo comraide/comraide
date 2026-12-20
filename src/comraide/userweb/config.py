@@ -10,13 +10,16 @@ from pydantic import Field
 
 from comraide.core.shared.config import (
     DatabaseSettings,
+    JournalSettings,
     TelegramChannelSettings,
     WebServerSettings,
     env_file_override,
 )
 
 
-class UserwebSettings(DatabaseSettings, WebServerSettings, TelegramChannelSettings):
+class UserwebSettings(
+    DatabaseSettings, WebServerSettings, TelegramChannelSettings, JournalSettings
+):
     # The OIDC client secret issued by @BotFather for the sign-in flow; the
     # client id is the bot's numeric id derived from the bot token.
     telegram_oidc_client_secret: str = Field(min_length=1)

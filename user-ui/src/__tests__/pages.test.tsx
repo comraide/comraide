@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { AuthProvider } from '../auth';
@@ -85,6 +85,8 @@ describe('MessengerPage', () => {
               body: 'Noted in your journal.',
               sent_at: '2026-01-01T12:01:00Z',
               channel_type: 'telegram',
+              status: 'ignored',
+              in_reply_to_id: 1,
             },
             {
               id: 1,
@@ -92,6 +94,8 @@ describe('MessengerPage', () => {
               body: 'I made a workout',
               sent_at: '2026-01-01T12:00:00Z',
               channel_type: 'telegram',
+              status: 'ready',
+              in_reply_to_id: null,
             },
           ]),
         );
@@ -141,5 +145,165 @@ describe('MessengerPage', () => {
     );
 
     await waitFor(() => expect(screen.getByText(/no messages yet/i)).toBeInTheDocument());
+  });
+});
+
+function transcriptFixture() {
+  return [
+    {
+      id: 2,
+      direction: 'outbound',
+      body: 'Noted in your journal.',
+      sent_at: '2026-01-01T12:01:00Z',
+      channel_type: 'telegram',
+      status: 'ignored',
+      in_reply_to_id: 1,
+    },
+    {
+      id: 1,
+      direction: 'inbound',
+      body: 'I made a workout',
+      sent_at: '2026-01-01T12:00:00Z',
+      channel_type: 'telegram',
+      status: 'ready',
+      in_reply_to_id: null,
+    },
+  ];
+}
+
+function mockTranscriptApi(extra?: (url: string, init?: RequestInit) => Response | null) {
+  const fetchMock = vi.spyOn(globalThis, 'fetch');
+  fetchMock.mockImplementation((input, init) => {
+    const url = String(input);
+    if (url === '/api/auth/me') {
+      return Promise.resolve(jsonResponse(userPayload));
+    }
+    const custom = extra?.(url, init);
+    if (custom) {
+      return Promise.resolve(custom);
+    }
+    if (url === '/api/messages') {
+      return Promise.resolve(jsonResponse(transcriptFixture()));
+    }
+    if (url.startsWith('/api/messages?after_id=')) {
+      return Promise.resolve(jsonResponse([]));
+    }
+    return Promise.resolve(jsonResponse({ detail: 'unexpected' }, 404));
+  });
+  return fetchMock;
+}
+
+function renderMessenger() {
+  return render(
+    <MemoryRouter>
+      <AuthProvider>
+        <MessengerPage />
+      </AuthProvider>
+    </MemoryRouter>,
+  );
+}
+
+describe('MessengerPage composing', () => {
+  it('sends the draft and appends the new message', async () => {
+    const fetchMock = mockTranscriptApi((url, init) => {
+      if (url === '/api/messages' && init?.method === 'POST') {
+        return jsonResponse(
+          {
+            id: 3,
+            direction: 'inbound',
+            body: 'Ran 5 km',
+            sent_at: '2026-01-01T12:02:00Z',
+            channel_type: 'web',
+            status: 'pending',
+            in_reply_to_id: null,
+          },
+          201,
+        );
+      }
+      return null;
+    });
+
+    renderMessenger();
+    await waitFor(() => expect(screen.getByText('I made a workout')).toBeInTheDocument());
+
+    fireEvent.change(screen.getByPlaceholderText(/write a message/i), {
+      target: { value: 'Ran 5 km' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^send$/i }));
+
+    await waitFor(() => expect(screen.getByText('Ran 5 km')).toBeInTheDocument());
+    const post = fetchMock.mock.calls.find(
+      (call) => String(call[0]) === '/api/messages' && (call[1]?.method ?? '') === 'POST',
+    );
+    expect(post).toBeDefined();
+    expect(JSON.parse(String(post![1]?.body))).toEqual({ body: 'Ran 5 km' });
+  });
+
+  it('edits an inbound message inline and saves the new text', async () => {
+    const fetchMock = mockTranscriptApi((url, init) => {
+      if (url === '/api/messages/1' && init?.method === 'PUT') {
+        return jsonResponse({
+          id: 1,
+          direction: 'inbound',
+          body: 'I made a long workout',
+          sent_at: '2026-01-01T12:00:00Z',
+          channel_type: 'telegram',
+          status: 'pending',
+          in_reply_to_id: null,
+        });
+      }
+      return null;
+    });
+
+    renderMessenger();
+    await waitFor(() => expect(screen.getByText('I made a workout')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: /^edit$/i }));
+    fireEvent.change(screen.getByDisplayValue('I made a workout'), {
+      target: { value: 'I made a long workout' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
+
+    await waitFor(() => expect(screen.getByText('I made a long workout')).toBeInTheDocument());
+    const put = fetchMock.mock.calls.find(
+      (call) => String(call[0]) === '/api/messages/1' && (call[1]?.method ?? '') === 'PUT',
+    );
+    expect(put).toBeDefined();
+    expect(screen.queryByText('I made a workout')).not.toBeInTheDocument();
+  });
+
+  it('deletes a message with its linked answer after confirmation', async () => {
+    const fetchMock = mockTranscriptApi((url, init) => {
+      if (url === '/api/messages/1' && init?.method === 'DELETE') {
+        return new Response(null, { status: 204 });
+      }
+      return null;
+    });
+
+    renderMessenger();
+    await waitFor(() => expect(screen.getByText('I made a workout')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: /^delete$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^yes$/i }));
+
+    await waitFor(() => expect(screen.queryByText('I made a workout')).not.toBeInTheDocument());
+    // The system's answer cascades with the message in the local transcript too.
+    expect(screen.queryByText('Noted in your journal.')).not.toBeInTheDocument();
+    const del = fetchMock.mock.calls.find(
+      (call) => String(call[0]) === '/api/messages/1' && (call[1]?.method ?? '') === 'DELETE',
+    );
+    expect(del).toBeDefined();
+  });
+
+  it('delete requires confirmation and cancel keeps the message', async () => {
+    mockTranscriptApi();
+
+    renderMessenger();
+    await waitFor(() => expect(screen.getByText('I made a workout')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: /^delete$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^cancel$/i }));
+
+    expect(screen.getByText('I made a workout')).toBeInTheDocument();
   });
 });

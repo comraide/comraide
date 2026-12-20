@@ -86,19 +86,11 @@ class TelegramChannelSettings(SettingsBase):
         return value
 
 
-class PipelineSettings(SettingsBase):
-    """Extraction client and processing-pipeline behavior configuration."""
+class JournalSettings(SettingsBase):
+    """Journaling behavior shared by every shell that intakes or replies."""
 
-    timezone:                       str   = Field(min_length=1)
-    openai_base_url:            str   = Field(min_length=1)
-    openai_api_key:             str   = Field(min_length=1)
-    openai_model:               str   = Field(min_length=1)
-    openai_structured_output:   bool  = True
-    openai_timeout_seconds:     float = Field(default=20.0, gt=0, le=120)
-    openai_max_output_tokens:   int   = Field(default=800, ge=100, le=4000)
-    extraction_max_retries:     int   = Field(default=2, ge=0, le=5)
-    extraction_backoff_seconds: float = Field(default=0.5, ge=0, le=10)
-    max_reply_chars:            int   = Field(default=3500, ge=500, le=4000)
+    timezone:         str = Field(min_length=1)
+    max_reply_chars:  int = Field(default=3500, ge=500, le=4000)
 
     @field_validator("timezone")
     @classmethod
@@ -109,6 +101,19 @@ class PipelineSettings(SettingsBase):
             msg = "timezone must be a valid IANA timezone"
             raise ValueError(msg) from exc
         return value
+
+
+class PipelineSettings(JournalSettings):
+    """Extraction client and processing-pipeline behavior configuration."""
+
+    openai_base_url:            str   = Field(min_length=1)
+    openai_api_key:             str   = Field(min_length=1)
+    openai_model:               str   = Field(min_length=1)
+    openai_structured_output:   bool  = True
+    openai_timeout_seconds:     float = Field(default=20.0, gt=0, le=120)
+    openai_max_output_tokens:   int   = Field(default=800, ge=100, le=4000)
+    extraction_max_retries:     int   = Field(default=2, ge=0, le=5)
+    extraction_backoff_seconds: float = Field(default=0.5, ge=0, le=10)
 
     @field_validator("openai_base_url")
     @classmethod

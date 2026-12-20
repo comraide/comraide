@@ -53,7 +53,7 @@ Now open `https://your-domain` in a browser to reach the admin interface, and op
 - Answers in your language. English, Russian and Spanish are included; `/language` shows the choices.
 - Commands: `/list` shows recent records for a category and date range, `/stats` shows counts and totals, `/reminders` manages active reminders, `/retry` re-queues a message whose analysis failed, `/help` explains usage.
 - Supports several users on one installation, each seeing only their own data; access can be restricted to chosen Telegram user IDs.
-- A user web interface (on the user domain) where you sign in with your Telegram account through OpenID Connect — no password — and read your entire journal as a messenger-style transcript, in your language. Writing from the browser is planned for a future version.
+- A user web interface (on the user domain) where you sign in with your Telegram account through OpenID Connect — no password — and use your entire journal as a messenger-style transcript, in your language: write new entries, edit or delete your messages (deletion also removes the system's answers and everything extracted from the message), and watch answers arrive live. Web messages are processed by exactly the same pipeline as Telegram ones and are never mirrored back to Telegram.
 - A web admin interface (on the admin domain) lets the operator browse users and their full history with parsed events, and manage admin accounts.
 
 Honest limitations: only text is understood — photos, voice messages and files are ignored. There are no charts, no advice and no unit conversion. Deleting a message in Telegram does not delete the stored copy. Groups are not supported.
@@ -108,4 +108,4 @@ comraide is moving towards being platform-agnostic and fully private:
 - **Run anywhere.** Today a small Linux server is required; the goal is for the application to run on anything you own — a home server, a small board, eventually even locally on your phone — so the server requirement disappears entirely.
 - **End-to-end encryption.** Your journal should be encrypted so that no one but you can read it — not even whoever runs the machine it lives on.
 - **Privacy-respecting AI.** First-class support for model providers that do not track your data, and for local models, so your message text never has to leave your control at all.
-- **Your own analytics.** The user-facing web interface already lets you read your journal in the browser; next it grows into writing, editing and analytics, and becomes the base of a mobile application with a configurable storage level — eventually fully local processing.
+- **Your own analytics.** The user-facing web interface already lets you read and write your journal in the browser; next it grows into analytics, and becomes the base of a mobile application with a configurable storage level — eventually fully local processing.

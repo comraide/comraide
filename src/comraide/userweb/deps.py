@@ -7,6 +7,7 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request, status
 from itsdangerous import URLSafeTimedSerializer
 
+from comraide.core.application.updates import JournalApplication
 from comraide.core.domain.ports import UnitOfWork
 from comraide.core.shared.security import USER_SESSION_COOKIE_NAME, load_user_session
 from comraide.userweb.oidc import OidcClient
@@ -15,6 +16,8 @@ from comraide.userweb.oidc import OidcClient
 @dataclass(frozen=True, slots=True)
 class UserWebState:
     uow_factory: Callable[[], UnitOfWork]
+    journal: JournalApplication
+    timezone: str
     serializer: URLSafeTimedSerializer
     flow_serializer: URLSafeTimedSerializer
     cookie_secure: bool

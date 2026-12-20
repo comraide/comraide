@@ -43,6 +43,7 @@ class ReplyService:
         user_id: int,
         text: str,
         keyboard: KeyboardRows | None = None,
+        in_reply_to_message_id: int | None = None,
     ) -> bool:
         try:
             sent = await self._sender.send_message(
@@ -73,6 +74,7 @@ class ReplyService:
                         body=sent.body,
                         sent_at=sent.sent_at,
                         timezone=self._timezone,
+                        in_reply_to_message_id=in_reply_to_message_id,
                     )
                 )
                 await uow.commit()

@@ -17,6 +17,8 @@ export interface TranscriptMessage {
   body: string;
   sent_at: string;
   channel_type: string;
+  status: string;
+  in_reply_to_id: number | null;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -48,4 +50,34 @@ export async function signOut(): Promise<void> {
 export function fetchMessages(beforeId?: number): Promise<TranscriptMessage[]> {
   const query = beforeId === undefined ? '' : `?before_id=${beforeId}`;
   return request<TranscriptMessage[]>(`/api/messages${query}`);
+}
+
+export function fetchMessagesAfter(afterId: number): Promise<TranscriptMessage[]> {
+  return request<TranscriptMessage[]>(`/api/messages?after_id=${afterId}`);
+}
+
+export function sendMessage(body: string): Promise<TranscriptMessage> {
+  return request<TranscriptMessage>('/api/messages', {
+    method: 'POST',
+    body: JSON.stringify({ body }),
+  });
+}
+
+export function editMessage(id: number, body: string): Promise<TranscriptMessage> {
+  return request<TranscriptMessage>(`/api/messages/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify({ body }),
+  });
+}
+
+export async function deleteMessage(id: number): Promise<void> {
+  const response = await fetch(`/api/messages/${id}`, {
+    method: 'DELETE',
+    credentials: 'same-origin',
+  });
+  if (!response.ok) {
+    throw Object.assign(new Error(`request failed: ${response.status}`), {
+      status: response.status,
+    });
+  }
 }

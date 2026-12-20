@@ -24,6 +24,15 @@ UI_STRING_KEYS = (
     "webui.loading",
     "webui.sign_in_failed",
     "webui.access_denied",
+    "webui.compose_placeholder",
+    "webui.send",
+    "webui.edit",
+    "webui.delete",
+    "webui.delete_title",
+    "webui.delete_confirm",
+    "webui.yes",
+    "webui.cancel",
+    "webui.save",
 )
 
 

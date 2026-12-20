@@ -13,7 +13,11 @@ from comraide.core.application.commands import (
 )
 from comraide.core.application.processing import PendingProcessor
 from comraide.core.application.replies import ReplyService
-from comraide.core.domain.journal import CallbackObservation, InboundObservation
+from comraide.core.domain.journal import (
+    CallbackObservation,
+    InboundObservation,
+    InboundUpsertResult,
+)
 from comraide.core.domain.ports import DeliveryError, UnitOfWork
 from comraide.core.shared.i18n import catalog_text, normalize_language_code, supported_locales
 from comraide.core.shared.logformat import truncate_content
@@ -29,7 +33,7 @@ class JournalApplication:
         uow_factory: Callable[[], UnitOfWork],
         allowed_user_ids: frozenset[int],
         timezone: str,
-        processor: PendingProcessor,
+        processor: PendingProcessor | None,
         replies: ReplyService,
         max_reply_chars: int,
     ) -> None:
@@ -49,7 +53,31 @@ class JournalApplication:
         return self._timezone
 
     async def recover_pending(self) -> None:
-        await self._processor.drain_pending()
+        await self._drain()
+
+    async def _drain(self) -> None:
+        # Compositions without the extraction pipeline (the user web shell)
+        # never drain: the bot process is the single consumer of the backlog.
+        if self._processor is not None:
+            await self._processor.drain_pending()
+
+    async def delete_own_message(self, *, user_id: int, message_id: int) -> bool:
+        """Remove one of the user's own inbound messages with all its artifacts.
+
+        Events and reminders cascade with the row; delivered notifications of
+        the message's reminders and the system's answers are collected with it.
+        A completion already in flight discards itself because the conditional
+        write can no longer match the deleted row. Returns False when the
+        message does not exist or belongs to someone else.
+        """
+        async with self._uow_factory() as uow:
+            owned = await uow.journal.find_owned_inbound(user_id=user_id, message_id=message_id)
+            if owned is None:
+                await uow.rollback()
+                return False
+            await uow.journal.delete_message_and_artifacts(message_id=message_id)
+            await uow.commit()
+        return True
 
     async def handle_callback(self, callback: CallbackObservation) -> None:
         if callback.data.startswith("event:finish:"):
@@ -167,7 +195,20 @@ class JournalApplication:
         async with self._uow_factory() as uow:
             return await language_prompt(uow, user_id=user_id, locale=locale)
 
-    async def handle_inbound(self, observation: InboundObservation, *, edited: bool) -> None:
+    async def handle_inbound(
+        self,
+        observation: InboundObservation,
+        *,
+        edited: bool,
+        drain: bool = True,
+    ) -> InboundUpsertResult:
+        """Journal one inbound observation and handle commands synchronously.
+
+        Free-text extraction is triggered by draining the pending backlog.
+        Telegram intake drains inline because the polling loop owns the trigger;
+        web intake passes ``drain=False`` because the request must not wait on
+        the model - the bot process drains on a fixed cadence instead.
+        """
         telegram_in.debug(
             'message received user=%s message=%s edited=%s text="%s"',
             observation.user_external_id,
@@ -181,8 +222,9 @@ class JournalApplication:
             await uow.commit()
 
         if not result.content_changed:
-            await self._processor.drain_pending()
-            return
+            if drain:
+                await self._drain()
+            return result
 
         if result.is_command:
             async with self._uow_factory() as uow:
@@ -200,9 +242,16 @@ class JournalApplication:
                 user_id=result.user_id,
                 text=response.text,
                 keyboard=response.keyboard,
+                in_reply_to_message_id=result.message_id,
             )
-            if result.retry_outcome is not None and result.retry_outcome.value == "requeued":
-                await self._processor.drain_pending()
-            return
+            if (
+                drain
+                and result.retry_outcome is not None
+                and result.retry_outcome.value == "requeued"
+            ):
+                await self._drain()
+            return result
 
-        await self._processor.drain_pending()
+        if drain:
+            await self._drain()
+        return result

@@ -82,7 +82,7 @@ async def seed_user_with_messages(
         for index in range(1, message_count + 1):
             message = MessageRow(
                 channel_id=channel.id,
-                telegram_message_id=index,
+                external_id=index,
                 direction="inbound",
                 body=f"message number {index}",
                 sent_at=sent.replace(minute=index % 60, hour=12 + index // 60),
@@ -346,7 +346,7 @@ async def test_user_reminders_endpoint_returns_active_reminders(client, session_
             select(MessageRow)
             .join(ChannelRow, ChannelRow.id == MessageRow.channel_id)
             .where(ChannelRow.user_id == 42)
-            .order_by(MessageRow.telegram_message_id)
+            .order_by(MessageRow.external_id)
         )
         first_message, second_message = [row.id for row in message_rows.scalars()]
         session.add(

@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class UserOut(BaseModel):
@@ -19,6 +19,12 @@ class TranscriptMessageOut(BaseModel):
     body: str
     sent_at: datetime
     channel_type: str
+    status: str
+    in_reply_to_id: int | None
+
+
+class MessageIn(BaseModel):
+    body: str = Field(min_length=1, max_length=4096)
 
 
 class UiStringsOut(BaseModel):

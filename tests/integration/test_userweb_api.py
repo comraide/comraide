@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.sql.expression import select
 from starlette.testclient import TestClient
 
-from comraide.storage.models import ChannelRow, MessageRow, UserRow
+from comraide.storage.models import ChannelRow, EventRow, MessageRow, ReminderRow, UserRow
 from comraide.userweb.app import create_app
 from comraide.userweb.oidc import AuthProvider, ExternalIdentity, OidcError
 
@@ -318,7 +318,7 @@ async def seed_transcript(
             direction = "inbound" if index % 2 == 0 else "outbound"
             message = MessageRow(
                 channel_id=channel.id,
-                telegram_message_id=1000 + index,
+                external_id=1000 + index,
                 direction=direction,
                 body=f"message {index}",
                 sent_at=sent,
@@ -462,3 +462,258 @@ async def test_static_spa_serving_and_api_404(session_factory, userweb_settings,
         unknown_api = static_client.get("/api/nonexistent")
         assert unknown_api.status_code == 404
         assert unknown_api.headers["content-type"].startswith("application/json")
+
+
+async def seed_web_message(
+    session_factory: async_sessionmaker[AsyncSession],
+    user_id: int = 42,
+    body: str = "Ran 5 km",
+    external_id: int = 1,
+) -> int:
+    """One ready inbound web message with its web channel; returns the row id."""
+    async with session_factory() as session:
+        session.add(UserRow(id=user_id, language_code="en"))
+        await session.flush()
+        channel = ChannelRow(user_id=user_id, type="web", external_id=None)
+        session.add(channel)
+        await session.flush()
+        sent = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+        message = MessageRow(
+            channel_id=channel.id,
+            external_id=external_id,
+            direction="inbound",
+            body=body,
+            sent_at=sent,
+            source_changed_at=sent,
+            last_update_id=None,
+            timezone="UTC",
+            status="ready",
+            generation=1,
+        )
+        session.add(message)
+        await session.flush()
+        await session.commit()
+        return message.id
+
+
+@pytest.mark.asyncio
+async def test_send_requires_authentication(client: TestClient) -> None:
+    assert client.post("/api/messages", json={"body": "hi"}).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_send_journals_web_message_as_pending(
+    client: TestClient,
+    fake_oidc: FakeOidcClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    complete_sign_in(client, fake_oidc, 42)
+
+    response = client.post("/api/messages", json={"body": "Ran 5 km in the morning"})
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["direction"] == "inbound"
+    assert body["body"] == "Ran 5 km in the morning"
+    assert body["channel_type"] == "web"
+    assert body["status"] == "pending"
+
+    async with session_factory() as session:
+        row = await session.get(MessageRow, body["id"])
+        assert row is not None
+        assert row.direction == "inbound"
+        assert row.status == "pending"
+        channel = await session.get(ChannelRow, row.channel_id)
+        assert channel is not None
+        assert channel.type == "web"
+        assert channel.user_id == 42
+
+
+@pytest.mark.asyncio
+async def test_send_rejects_empty_and_oversized_bodies(
+    client: TestClient,
+    fake_oidc: FakeOidcClient,
+) -> None:
+    complete_sign_in(client, fake_oidc, 42)
+    assert client.post("/api/messages", json={"body": ""}).status_code == 422
+    assert client.post("/api/messages", json={"body": "x" * 4097}).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_send_command_is_answered_inline_as_ignored(
+    client: TestClient,
+    fake_oidc: FakeOidcClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    complete_sign_in(client, fake_oidc, 42)
+
+    response = client.post("/api/messages", json={"body": "/start"})
+    assert response.status_code == 201, response.text
+    assert response.json()["status"] == "ignored"
+
+    async with session_factory() as session:
+        rows = await session.scalars(
+            select(MessageRow).where(MessageRow.direction == "outbound")
+        )
+        answers = list(rows)
+        assert len(answers) == 1
+        assert answers[0].in_reply_to_id == response.json()["id"]
+        channel = await session.get(ChannelRow, answers[0].channel_id)
+        assert channel is not None
+        assert channel.type == "web"
+
+
+@pytest.mark.asyncio
+async def test_edit_requeues_changed_text_and_preserves_send_time(
+    client: TestClient,
+    fake_oidc: FakeOidcClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    message_id = await seed_web_message(session_factory, body="Ran 5 km")
+    complete_sign_in(client, fake_oidc, 42)
+
+    response = client.put(f"/api/messages/{message_id}", json={"body": "Ran 7 km"})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["body"] == "Ran 7 km"
+    assert body["status"] == "pending"
+    assert body["sent_at"].startswith("2026-01-01T12:00")
+
+    async with session_factory() as session:
+        row = await session.get(MessageRow, message_id)
+        assert row is not None
+        assert row.body == "Ran 7 km"
+        assert row.status == "pending"
+        assert row.generation == 2
+        assert row.sent_at == datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+
+
+@pytest.mark.asyncio
+async def test_edit_unchanged_text_keeps_status(
+    client: TestClient,
+    fake_oidc: FakeOidcClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    message_id = await seed_web_message(session_factory, body="Ran 5 km")
+    complete_sign_in(client, fake_oidc, 42)
+
+    response = client.put(f"/api/messages/{message_id}", json={"body": "Ran 5 km"})
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "ready"
+
+    async with session_factory() as session:
+        row = await session.get(MessageRow, message_id)
+        assert row is not None
+        assert row.status == "ready"
+        assert row.generation == 1
+
+
+@pytest.mark.asyncio
+async def test_edit_foreign_or_missing_message_is_not_found(
+    client: TestClient,
+    fake_oidc: FakeOidcClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    complete_sign_in(client, fake_oidc, 42)
+    foreign_id = await seed_web_message(session_factory, user_id=7, external_id=2)
+
+    assert client.put(f"/api/messages/{foreign_id}", json={"body": "x"}).status_code == 404
+    assert client.put("/api/messages/999999", json={"body": "x"}).status_code == 404
+
+    async with session_factory() as session:
+        row = await session.get(MessageRow, foreign_id)
+        assert row is not None
+        assert row.body == "Ran 5 km"
+
+
+@pytest.mark.asyncio
+async def test_delete_removes_message_answers_and_artifacts(
+    client: TestClient,
+    fake_oidc: FakeOidcClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    message_id = await seed_web_message(session_factory)
+    complete_sign_in(client, fake_oidc, 42)
+
+    async with session_factory() as session:
+        channel = await session.scalar(
+            select(ChannelRow).where(ChannelRow.user_id == 42, ChannelRow.type == "web")
+        )
+        assert channel is not None
+        sent = datetime(2026, 1, 1, 12, 1, tzinfo=UTC)
+        answer = MessageRow(
+            channel_id=channel.id,
+            external_id=9001,
+            direction="outbound",
+            body="Logged: running",
+            sent_at=sent,
+            source_changed_at=sent,
+            last_update_id=None,
+            timezone="UTC",
+            status="ignored",
+            generation=1,
+            in_reply_to_id=message_id,
+        )
+        session.add(answer)
+        session.add(
+            EventRow(
+                message_id=message_id,
+                parent_id=None,
+                tags=["workout"],
+                event_date=datetime(2026, 1, 1, tzinfo=UTC).date(),
+                data={},
+            )
+        )
+        session.add(
+            ReminderRow(
+                message_id=message_id,
+                user_id=42,
+                body="stretch",
+                cron=None,
+                next_fire_at=datetime(2026, 1, 2, 12, 0, tzinfo=UTC),
+                timezone="UTC",
+                status="active",
+            )
+        )
+        await session.commit()
+
+    response = client.delete(f"/api/messages/{message_id}")
+    assert response.status_code == 204, response.text
+
+    async with session_factory() as session:
+        assert await session.get(MessageRow, message_id) is None
+        outbound = select(MessageRow).where(MessageRow.direction == "outbound")
+        assert await session.scalar(outbound) is None
+        assert await session.scalar(select(EventRow)) is None
+        assert await session.scalar(select(ReminderRow)) is None
+
+
+@pytest.mark.asyncio
+async def test_delete_foreign_or_missing_message_is_not_found(
+    client: TestClient,
+    fake_oidc: FakeOidcClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    complete_sign_in(client, fake_oidc, 42)
+    foreign_id = await seed_web_message(session_factory, user_id=7, external_id=3)
+
+    assert client.delete(f"/api/messages/{foreign_id}").status_code == 404
+    assert client.delete("/api/messages/999999").status_code == 404
+
+    async with session_factory() as session:
+        assert await session.get(MessageRow, foreign_id) is not None
+
+
+@pytest.mark.asyncio
+async def test_transcript_after_id_polls_forward_oldest_first(
+    client: TestClient,
+    fake_oidc: FakeOidcClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    ids = await seed_transcript(session_factory, count=3)
+    complete_sign_in(client, fake_oidc, 42)
+
+    rows = client.get(f"/api/messages?after_id={ids[0]}").json()
+    assert [row["id"] for row in rows] == sorted(ids[1:])
+    assert rows[0]["status"] in {"ready", "ignored"}
+
+    assert client.get(f"/api/messages?after_id={ids[-1]}").json() == []

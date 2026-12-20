@@ -16,7 +16,8 @@ __pycache__/
 # admin-ui
 admin-ui/node_modules/
 admin-ui/dist/
-src/comraide/web/static/
+src/comraide/admin/static/
+src/comraide/userweb/static/
 compose.yaml.backup
 
 # user-ui

@@ -1,0 +1,59 @@
+"""Database-backed delivery adapter for web channels.
+
+Web users read their transcript from the database, so delivering to a web
+channel requires no external side effect at all: the adapter mints the
+channel-local message key and lets the transcript recording that follows be
+the delivery itself. Interactive idioms (button answers, message edits) do
+not exist on web channels yet and fail loudly rather than silently vanishing.
+"""
+
+from datetime import UTC, datetime
+
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from comraide.core.domain.channels import ChannelType
+from comraide.core.domain.ports import (
+    DeliveryError,
+    KeyboardRows,
+    SentMessageInfo,
+)
+from comraide.storage.repositories import allocate_external_id
+
+
+class WebSender:
+    """The web-channel implementation of the delivery port."""
+
+    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+        self._session_factory = session_factory
+
+    async def send_message(
+        self,
+        *,
+        channel_type: ChannelType,
+        channel_external_id: int | None,
+        text: str,
+        keyboard: KeyboardRows | None = None,
+    ) -> SentMessageInfo:
+        if channel_type != ChannelType.WEB:
+            raise DeliveryError(f"web delivery cannot address channel type {channel_type}")
+        async with self._session_factory() as session:
+            external_id = await allocate_external_id(session)
+        return SentMessageInfo(
+            message_external_id=external_id,
+            sent_at=datetime.now(UTC),
+            body=text,
+        )
+
+    async def answer_interaction(self, *, interaction_id: str, text: str) -> None:
+        raise DeliveryError("web channels have no interactive idioms")
+
+    async def edit_message_text(
+        self,
+        *,
+        channel_type: ChannelType,
+        channel_external_id: int | None,
+        message_external_id: int,
+        text: str,
+        keyboard: KeyboardRows | None = None,
+    ) -> None:
+        raise DeliveryError("web channels have no interactive idioms")

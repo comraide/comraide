@@ -1791,3 +1791,77 @@ async def test_ongoing_context_present_within_eight_hours(
     )
     # Seven and a half hours after the start the activity is still open.
     assert extractor.calls[-1].ongoing is not None
+
+
+async def test_web_message_is_processed_through_the_same_pipeline(
+    application, session_factory, extractor, sender
+) -> None:
+    """A web-composed message extracts and answers exactly like a Telegram one."""
+    extractor.when("Ran 5 km", event_result(["running"], {"distance_km": 5}))
+    observation = InboundObservation(
+        channel_type=ChannelType.WEB,
+        channel_external_id=None,
+        user_external_id=USER_ID,
+        message_external_id=1,
+        body="Ran 5 km",
+        sent_at=utc_datetime(2026, 1, 1),
+        source_changed_at=utc_datetime(2026, 1, 1),
+        delivery_sequence=None,
+        timezone=TEST_TIMEZONE,
+        language_code=None,
+        reply_to_external_id=None,
+        username=None,
+        first_name=None,
+        last_name=None,
+    )
+    result = await application.handle_inbound(observation, edited=False, drain=False)
+    # Intake commits without extracting: the bot's periodic drain owns the trigger.
+    assert extractor.calls == []
+
+    await application.recover_pending()
+
+    assert len(extractor.calls) == 1
+    inbound = await inbound_rows(session_factory)
+    outbound = await outbound_rows(session_factory)
+    events = await fetch_events(session_factory)
+    assert len(inbound) == 1
+    assert inbound[0].status == "ready"
+    assert len(events) == 1
+    assert events[0].tags == ["running"]
+    assert len(outbound) == 1
+    assert outbound[0].in_reply_to_id == result.message_id
+    assert len(sender.sent_texts) == 1
+
+
+async def test_deleted_web_message_and_artifacts_vanish(
+    application, session_factory, extractor, sender
+) -> None:
+    """Deletion removes the message, the system answer and every artifact."""
+    extractor.when("Ran 5 km", event_result(["running"], {"distance_km": 5}))
+    observation = InboundObservation(
+        channel_type=ChannelType.WEB,
+        channel_external_id=None,
+        user_external_id=USER_ID,
+        message_external_id=1,
+        body="Ran 5 km",
+        sent_at=utc_datetime(2026, 1, 1),
+        source_changed_at=utc_datetime(2026, 1, 1),
+        delivery_sequence=None,
+        timezone=TEST_TIMEZONE,
+        language_code=None,
+        reply_to_external_id=None,
+        username=None,
+        first_name=None,
+        last_name=None,
+    )
+    result = await application.handle_inbound(observation, edited=False, drain=False)
+    await application.recover_pending()
+    assert len(await outbound_rows(session_factory)) == 1
+
+    deleted = await application.delete_own_message(user_id=USER_ID, message_id=result.message_id)
+
+    assert deleted is True
+    assert await fetch_messages(session_factory) == []
+    assert await fetch_events(session_factory) == []
+    again = await application.delete_own_message(user_id=USER_ID, message_id=result.message_id)
+    assert again is False

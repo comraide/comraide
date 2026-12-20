@@ -5,6 +5,8 @@ from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.staticfiles import StaticFiles
 
+from comraide.core.application.replies import ReplyService
+from comraide.core.application.updates import JournalApplication
 from comraide.core.shared.security import (
     generate_session_secret,
     make_oidc_flow_serializer,
@@ -15,6 +17,7 @@ from comraide.storage.database import (
     create_session_factory,
 )
 from comraide.storage.repositories import uow_factory
+from comraide.storage.web_delivery import WebSender
 from comraide.userweb import auth, i18n, messages
 from comraide.userweb.config import UserwebSettings, get_userweb_settings
 from comraide.userweb.deps import UserWebState
@@ -50,8 +53,26 @@ def create_app(
         redoc_url=None,
         openapi_url=None,
     )
+    make_uow = uow_factory(session_factory)
+    # The web shell journals intake and answers commands but never extracts:
+    # the bot process is the single consumer of the pending backlog, so this
+    # composition carries no processor and never drains.
+    journal = JournalApplication(
+        uow_factory=make_uow,
+        allowed_user_ids=settings.allowed_user_ids,
+        timezone=settings.timezone,
+        processor=None,
+        replies=ReplyService(
+            sender=WebSender(session_factory),
+            uow_factory=make_uow,
+            timezone=settings.timezone,
+        ),
+        max_reply_chars=settings.max_reply_chars,
+    )
     application.state.userweb = UserWebState(
-        uow_factory=uow_factory(session_factory),
+        uow_factory=make_uow,
+        journal=journal,
+        timezone=settings.timezone,
         serializer=make_user_session_serializer(secret),
         flow_serializer=make_oidc_flow_serializer(secret),
         cookie_secure=settings.web_cookie_secure,

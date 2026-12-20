@@ -1,13 +1,30 @@
-"""Read-only transcript endpoints of the user-facing journal interface."""
+"""Transcript endpoints of the user-facing journal interface."""
 
-from fastapi import APIRouter, Query
+from datetime import UTC, datetime
 
+from fastapi import APIRouter, HTTPException, Query, Response, status
+
+from comraide.core.domain.channels import ChannelType
+from comraide.core.domain.journal import InboundObservation
+from comraide.core.domain.reporting import TranscriptMessage
 from comraide.userweb.deps import StateDep, UserDep
-from comraide.userweb.schemas import TranscriptMessageOut
+from comraide.userweb.schemas import MessageIn, TranscriptMessageOut
 
 router = APIRouter(prefix="/api/messages", tags=["user-messages"])
 
 TRANSCRIPT_BATCH_SIZE = 30
+
+
+def _transcript_out(row: TranscriptMessage) -> TranscriptMessageOut:
+    return TranscriptMessageOut(
+        id=row.id,
+        direction=row.direction,
+        body=row.body,
+        sent_at=row.sent_at,
+        channel_type=row.channel_type,
+        status=row.status,
+        in_reply_to_id=row.in_reply_to_id,
+    )
 
 
 @router.get("")
@@ -15,20 +32,139 @@ async def list_messages(
     user_id: UserDep,
     state: StateDep,
     before_id: int | None = Query(default=None),
+    after_id: int | None = Query(default=None),
 ) -> list[TranscriptMessageOut]:
+    # before_id pages backwards through history (newest first); after_id polls
+    # forward for rows newer than the cursor (oldest first) so a live client
+    # picks up system answers and activity from other channels.
     async with state.uow_factory() as uow:
-        batch = await uow.reporting.transcript_batch(
-            user_id=user_id,
-            before_id=before_id,
-            limit=TRANSCRIPT_BATCH_SIZE,
-        )
-    return [
-        TranscriptMessageOut(
-            id=row.id,
-            direction=row.direction,
-            body=row.body,
-            sent_at=row.sent_at,
-            channel_type=row.channel_type,
-        )
-        for row in batch
-    ]
+        if after_id is not None:
+            rows = await uow.reporting.transcript_after(
+                user_id=user_id,
+                after_id=after_id,
+                limit=TRANSCRIPT_BATCH_SIZE,
+            )
+        else:
+            rows = await uow.reporting.transcript_batch(
+                user_id=user_id,
+                before_id=before_id,
+                limit=TRANSCRIPT_BATCH_SIZE,
+            )
+    return [_transcript_out(row) for row in rows]
+
+
+@router.post("", status_code=status.HTTP_201_CREATED)
+async def send_message(
+    user_id: UserDep,
+    state: StateDep,
+    payload: MessageIn,
+) -> TranscriptMessageOut:
+    """Journal one web-composed message through the same intake as Telegram.
+
+    The request commits the row and returns immediately; extraction runs in the
+    bot process, which drains the pending backlog on a fixed cadence.
+    """
+    async with state.uow_factory() as uow:
+        external_id = await uow.journal.allocate_external_id()
+    now = datetime.now(UTC)
+    result = await state.journal.handle_inbound(
+        InboundObservation(
+            channel_type=ChannelType.WEB,
+            channel_external_id=None,
+            user_external_id=user_id,
+            message_external_id=external_id,
+            body=payload.body,
+            sent_at=now,
+            source_changed_at=now,
+            delivery_sequence=None,
+            timezone=state.timezone,
+            language_code=None,
+            reply_to_external_id=None,
+            username=None,
+            first_name=None,
+            last_name=None,
+        ),
+        edited=False,
+        drain=False,
+    )
+    return TranscriptMessageOut(
+        id=result.message_id,
+        direction="inbound",
+        body=payload.body,
+        sent_at=now,
+        channel_type=ChannelType.WEB.value,
+        # Commands journal as ignored; free text waits for extraction.
+        status="ignored" if result.is_command else "pending",
+        in_reply_to_id=None,
+    )
+
+
+@router.put("/{message_id}")
+async def edit_message(
+    user_id: UserDep,
+    state: StateDep,
+    message_id: int,
+    payload: MessageIn,
+) -> TranscriptMessageOut:
+    """Revise one own inbound message exactly like a Telegram edit.
+
+    The original send instant and timezone are preserved; the newer source
+    timestamp makes the revision win the upsert arbitration, which requeues
+    extraction whenever the text actually changed.
+    """
+    async with state.uow_factory() as uow:
+        owned = await uow.journal.find_owned_inbound(user_id=user_id, message_id=message_id)
+    if owned is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="message not found")
+    now = datetime.now(UTC)
+    result = await state.journal.handle_inbound(
+        InboundObservation(
+            channel_type=owned.channel_type,
+            channel_external_id=owned.channel_external_id,
+            user_external_id=user_id,
+            message_external_id=owned.message_external_id,
+            body=payload.body,
+            sent_at=owned.sent_at,
+            source_changed_at=now,
+            delivery_sequence=None,
+            timezone=owned.timezone,
+            language_code=None,
+            reply_to_external_id=None,
+            username=None,
+            first_name=None,
+            last_name=None,
+        ),
+        edited=True,
+        drain=False,
+    )
+    # An unchanged edit advances only the source watermark: the row keeps its
+    # prior status; a changed one requeues exactly like a fresh observation.
+    row_status = owned.status
+    if result.content_changed:
+        row_status = "ignored" if result.is_command else "pending"
+    return TranscriptMessageOut(
+        id=owned.message_id,
+        direction="inbound",
+        body=payload.body,
+        sent_at=owned.sent_at,
+        channel_type=owned.channel_type.value,
+        status=row_status,
+        in_reply_to_id=None,
+    )
+
+
+@router.delete("/{message_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_message(
+    user_id: UserDep,
+    state: StateDep,
+    message_id: int,
+) -> Response:
+    """Remove one own inbound message with its answers and all artifacts.
+
+    Events, reminders and the system's replies cascade with the row; a
+    completion already in flight discards itself through the conditional write.
+    """
+    deleted = await state.journal.delete_own_message(user_id=user_id, message_id=message_id)
+    if not deleted:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="message not found")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

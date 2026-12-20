@@ -17,6 +17,7 @@ from comraide.core.domain.journal import (
     InboundUpsertResult,
     OngoingEvent,
     OutboundObservation,
+    OwnedInboundMessage,
     PendingMessage,
 )
 from comraide.core.domain.memory import FactInput, UserFact
@@ -118,6 +119,23 @@ class JournalRepository(Protocol):
     ) -> bool: ...
 
     async def record_outbound(self, observation: OutboundObservation) -> None: ...
+
+    async def allocate_external_id(self) -> int:
+        """Mint one channel-local message key for channels without an external authority."""
+        ...
+
+    async def find_owned_inbound(
+        self,
+        *,
+        user_id: int,
+        message_id: int,
+    ) -> OwnedInboundMessage | None:
+        """One inbound row owned by the user, or None when absent or foreign."""
+        ...
+
+    async def delete_message_and_artifacts(self, *, message_id: int) -> None:
+        """Remove one message with its events, reminders, notifications and answers."""
+        ...
 
     async def distinct_tags_since(self, *, user_id: int, since: date) -> list[str]: ...
 
@@ -247,6 +265,16 @@ class ReportingRepository(Protocol):
         limit: int,
     ) -> list[TranscriptMessage]:
         """Newest transcript rows before the cursor, newest first, across channels."""
+        ...
+
+    async def transcript_after(
+        self,
+        *,
+        user_id: int,
+        after_id: int,
+        limit: int,
+    ) -> list[TranscriptMessage]:
+        """Transcript rows newer than the cursor, oldest first, across channels."""
         ...
 
 
