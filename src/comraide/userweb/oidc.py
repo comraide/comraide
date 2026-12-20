@@ -11,6 +11,7 @@ the provider registry without touching the flow itself.
 
 import base64
 import hashlib
+import re
 import secrets
 import time
 from collections.abc import Callable
@@ -162,10 +163,21 @@ def map_telegram_claims(claims: dict[str, object]) -> ExternalIdentity:
 
     The numeric Telegram account id lives in the ``id`` claim of the profile
     scope; ``sub`` is an opaque provider subject string unsuitable as a key.
+    Telegram documents the id as a JSON number but also sends it as a string
+    in practice, so both shapes are accepted. Bots signing id tokens with
+    EdDSA or ES256K receive no profile claims from Telegram at all — an
+    upstream quirk no client can work around, since ``sub`` is a per-bot
+    opaque identifier rather than the Telegram account id.
     """
-    user_id = claims.get("id")
-    if not isinstance(user_id, int) or user_id <= 0:
-        raise OidcError("telegram id token does not carry a valid numeric user id")
+    raw_id = claims.get("id")
+    user_id: int | None = None
+    if isinstance(raw_id, int) and not isinstance(raw_id, bool) and raw_id > 0:
+        user_id = raw_id
+    elif isinstance(raw_id, str) and re.fullmatch(r"[1-9][0-9]*", raw_id):
+        user_id = int(raw_id)
+    if user_id is None:
+        shape = "missing" if raw_id is None else f"malformed {type(raw_id).__name__}"
+        raise OidcError(f"telegram id token user id is {shape}")
     first_name = claims.get("given_name")
     last_name = claims.get("family_name")
     username = claims.get("preferred_username")

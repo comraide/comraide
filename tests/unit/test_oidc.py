@@ -156,12 +156,22 @@ def test_map_telegram_claims_extracts_normalized_identity() -> None:
     )
 
 
-@pytest.mark.parametrize("bad_id", [None, "not-an-int", 0, -5])
+@pytest.mark.parametrize(
+    "bad_id",
+    [None, "not-an-int", 0, -5, "0", "-5", "042", 4.5, True, ["424242"]],
+)
 def test_map_telegram_claims_rejects_missing_or_invalid_user_id(bad_id: object) -> None:
     claims = valid_claims()
     claims["id"] = bad_id
     with pytest.raises(OidcError):
         map_telegram_claims(claims)
+
+
+def test_map_telegram_claims_accepts_string_user_id() -> None:
+    """Telegram documents a number but also sends strings in practice."""
+    claims = valid_claims()
+    claims["id"] = "424242"
+    assert map_telegram_claims(claims).user_external_id == 424242
 
 
 @pytest.mark.asyncio
