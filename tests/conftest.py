@@ -124,6 +124,7 @@ def userweb_settings() -> UserwebSettings:
         telegram_bot_token="test-token",
         telegram_oidc_client_secret="test-oidc-secret",
         allowed_user_ids=frozenset({USER_ID}),
+        timezone=TEST_TIMEZONE,
     )
 
 
