@@ -20,6 +20,7 @@ const userPayload = {
   first_name: 'Ran',
   last_name: 'Ner',
   message_count: 45,
+  blocked_at: null,
 };
 
 beforeEach(() => {
@@ -304,5 +305,115 @@ describe('UserDetailPage', () => {
     await screen.findByText('short note');
     // jsdom reports zero overflow, matching a short message that fits the clamp.
     expect(screen.queryByRole('button', { name: /show more/i })).not.toBeInTheDocument();
+  });
+});
+
+
+describe('UsersPage', () => {
+  function mockUsersApi(users: unknown[], extra?: (url: string, init?: RequestInit) => Response | null) {
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (url === '/api/auth/me') {
+        return Promise.resolve(jsonResponse(adminPayload));
+      }
+      const custom = extra?.(url, init);
+      if (custom) {
+        return Promise.resolve(custom);
+      }
+      if (url === '/api/telegram-users') {
+        return Promise.resolve(jsonResponse(users));
+      }
+      return Promise.resolve(jsonResponse({ detail: 'unexpected' }, 404));
+    });
+    return fetchMock;
+  }
+
+  async function renderUsers() {
+    const { UsersPage } = await import('../pages/Users');
+    render(
+      <MemoryRouter>
+        <UsersPage />
+      </MemoryRouter>,
+    );
+  }
+
+  it('blocks and unblocks a user through the toggle', async () => {
+    let blockedAt: string | null = null;
+    const fetchMock = mockUsersApi([], (url, init) => {
+      if (url === '/api/telegram-users') {
+        return jsonResponse([{ ...userPayload, blocked_at: blockedAt }]);
+      }
+      if (url.endsWith('/block')) {
+        blockedAt = '2026-01-02T10:00:00Z';
+        return new Response(null, { status: 204 });
+      }
+      if (url.endsWith('/unblock')) {
+        blockedAt = null;
+        return new Response(null, { status: 204 });
+      }
+      return null;
+    });
+
+    await renderUsers();
+    await waitFor(() => expect(screen.getByRole('button', { name: /^block$/i })).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: /^block$/i }));
+    await waitFor(() => expect(screen.getByText('blocked')).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: /^unblock$/i })).toBeInTheDocument();
+    const blockCall = fetchMock.mock.calls.find((call) => String(call[0]).endsWith('/block'));
+    expect(blockCall).toBeDefined();
+    expect((blockCall![1] as RequestInit).method).toBe('POST');
+
+    fireEvent.click(screen.getByRole('button', { name: /^unblock$/i }));
+    await waitFor(() => expect(screen.queryByText('blocked')).not.toBeInTheDocument());
+  });
+
+  it('deletes a user only after confirmation', async () => {
+    let deleted = false;
+    mockUsersApi([], (url, init) => {
+      if (url === '/api/telegram-users') {
+        return jsonResponse(deleted ? [] : [{ ...userPayload }]);
+      }
+      if (url === '/api/telegram-users/42' && init?.method === 'DELETE') {
+        deleted = true;
+        return new Response(null, { status: 204 });
+      }
+      return null;
+    });
+
+    await renderUsers();
+    await waitFor(() => expect(screen.getByText('@runner')).toBeInTheDocument());
+
+    // the first click only arms the confirmation
+    fireEvent.click(screen.getByRole('button', { name: /^delete$/i }));
+    expect(screen.getByText('@runner')).toBeInTheDocument();
+    expect(deleted).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: /yes, delete/i }));
+    await waitFor(() => expect(screen.queryByText('@runner')).not.toBeInTheDocument());
+    expect(deleted).toBe(true);
+  });
+
+  it('cancel on the delete confirmation keeps the user', async () => {
+    let deleted = false;
+    mockUsersApi([], (url, init) => {
+      if (url === '/api/telegram-users') {
+        return jsonResponse([{ ...userPayload }]);
+      }
+      if (init?.method === 'DELETE') {
+        deleted = true;
+        return new Response(null, { status: 204 });
+      }
+      return null;
+    });
+
+    await renderUsers();
+    await waitFor(() => expect(screen.getByText('@runner')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: /^delete$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^cancel$/i }));
+    expect(screen.getByText('@runner')).toBeInTheDocument();
+    expect(deleted).toBe(false);
   });
 });

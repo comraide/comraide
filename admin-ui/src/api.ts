@@ -50,6 +50,7 @@ export interface TelegramUser {
   first_name: string | null;
   last_name: string | null;
   message_count: number;
+  blocked_at: string | null;
 }
 
 export interface UserFact {
@@ -106,6 +107,12 @@ export const api = {
   resetPassword: (id: number, password: string) =>
     request<void>(`/api/admins/${id}/password`, { method: 'POST', body: { password } }),
   listTelegramUsers: () => request<TelegramUser[]>('/api/telegram-users'),
+  deleteTelegramUser: (userId: number) =>
+    request<void>(`/api/telegram-users/${userId}`, { method: 'DELETE' }),
+  blockTelegramUser: (userId: number) =>
+    request<void>(`/api/telegram-users/${userId}/block`, { method: 'POST' }),
+  unblockTelegramUser: (userId: number) =>
+    request<void>(`/api/telegram-users/${userId}/unblock`, { method: 'POST' }),
   getTelegramUser: (userId: number) =>
     request<TelegramUser>(`/api/telegram-users/${userId}`),
   listUserFacts: (userId: number) =>

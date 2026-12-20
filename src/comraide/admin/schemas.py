@@ -48,6 +48,7 @@ class TelegramUserOut(BaseModel):
     first_name: str | None
     last_name: str | None
     message_count: int
+    blocked_at: datetime | None
 
 
 class FactOut(BaseModel):

@@ -35,6 +35,7 @@ async def list_telegram_users(admin: AdminDep, state: StateDep) -> list[Telegram
             first_name=row.first_name,
             last_name=row.last_name,
             message_count=row.message_count,
+            blocked_at=row.blocked_at,
         )
         for row in summaries
     ]
@@ -56,6 +57,7 @@ async def get_telegram_user(user_id: int, admin: AdminDep, state: StateDep) -> T
         first_name=row.first_name,
         last_name=row.last_name,
         message_count=row.message_count,
+        blocked_at=row.blocked_at,
     )
 
 
@@ -150,3 +152,49 @@ async def list_user_messages(
         total=total,
         per_page=MESSAGES_PER_PAGE,
     )
+
+
+@router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_telegram_user(user_id: int, admin: AdminDep, state: StateDep) -> None:
+    """Remove the user with every channel, message, event, reminder and fact.
+
+    The deletion is one transaction: transcript rows first so events, reminders
+    and answers cascade with them, then memory facts, channels and the user row.
+    """
+    async with state.uow_factory() as uow:
+        deleted = await uow.users.delete_user_and_artifacts(user_id=user_id)
+        if not deleted:
+            await uow.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="telegram user not found",
+            )
+        await uow.commit()
+
+
+@router.post("/{user_id}/block", status_code=status.HTTP_204_NO_CONTENT)
+async def block_telegram_user(user_id: int, admin: AdminDep, state: StateDep) -> None:
+    """Mark the user blocked: incoming messages are neither stored nor processed."""
+    async with state.uow_factory() as uow:
+        applied = await uow.users.set_blocked(user_id=user_id, blocked_at=datetime.now(UTC))
+        if not applied:
+            await uow.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="telegram user not found",
+            )
+        await uow.commit()
+
+
+@router.post("/{user_id}/unblock", status_code=status.HTTP_204_NO_CONTENT)
+async def unblock_telegram_user(user_id: int, admin: AdminDep, state: StateDep) -> None:
+    """Clear the user's blocking marker; intake resumes immediately."""
+    async with state.uow_factory() as uow:
+        applied = await uow.users.set_blocked(user_id=user_id, blocked_at=None)
+        if not applied:
+            await uow.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="telegram user not found",
+            )
+        await uow.commit()

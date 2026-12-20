@@ -37,6 +37,7 @@ class UserRow(Base):
     username:       Mapped[str | None] = mapped_column(String(32), nullable=True)
     first_name:     Mapped[str | None] = mapped_column(String(64), nullable=True)
     last_name:      Mapped[str | None] = mapped_column(String(64), nullable=True)
+    blocked_at:     Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class ChannelRow(Base):

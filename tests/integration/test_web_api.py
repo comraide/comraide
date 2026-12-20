@@ -463,3 +463,95 @@ def test_create_admin_cli_input_validation(monkeypatch) -> None:
 
     monkeypatch.setattr("sys.argv", ["create_admin", "valid@example.com", "--password", "short"])
     assert cli.main() == 2
+
+
+@pytest.mark.asyncio
+async def test_block_marks_user_and_unblock_clears(client, session_factory) -> None:
+    await seed_admin(session_factory)
+    await seed_user_with_messages(session_factory, user_id=42, message_count=1)
+    login(client)
+
+    response = client.post("/api/telegram-users/42/block")
+    assert response.status_code == 204, response.text
+
+    async with session_factory() as session:
+        blocked = await session.scalar(select(UserRow.blocked_at).where(UserRow.id == 42))
+        assert blocked is not None
+
+    listed = client.get("/api/telegram-users").json()
+    assert listed[0]["blocked_at"] is not None
+
+    response = client.post("/api/telegram-users/42/unblock")
+    assert response.status_code == 204, response.text
+    async with session_factory() as session:
+        cleared = await session.scalar(select(UserRow.blocked_at).where(UserRow.id == 42))
+        assert cleared is None
+    assert client.get("/api/telegram-users").json()[0]["blocked_at"] is None
+
+
+@pytest.mark.asyncio
+async def test_block_missing_user_is_not_found(client, session_factory) -> None:
+    await seed_admin(session_factory)
+    login(client)
+    assert client.post("/api/telegram-users/999/block").status_code == 404
+    assert client.post("/api/telegram-users/999/unblock").status_code == 404
+    assert client.delete("/api/telegram-users/999").status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_user_moderation_requires_authentication(client, session_factory) -> None:
+    assert client.post("/api/telegram-users/42/block").status_code == 401
+    assert client.post("/api/telegram-users/42/unblock").status_code == 401
+    assert client.delete("/api/telegram-users/42").status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_delete_user_removes_every_artifact(client, session_factory) -> None:
+    await seed_admin(session_factory)
+    await seed_user_with_messages(session_factory, user_id=42, message_count=2, with_events=True)
+    login(client)
+
+    async with session_factory() as session:
+        first_message = await session.scalar(
+            select(MessageRow.id).order_by(MessageRow.id).limit(1)
+        )
+        session.add(
+            ReminderRow(
+                message_id=first_message,
+                user_id=42,
+                body="stretch",
+                cron=None,
+                next_fire_at=datetime(2026, 1, 2, 12, 0, tzinfo=UTC),
+                timezone="UTC",
+                status="active",
+            )
+        )
+        session.add(UserFactRow(user_id=42, name="location", value="Berlin"))
+        await session.commit()
+
+    response = client.delete("/api/telegram-users/42")
+    assert response.status_code == 204, response.text
+
+    async with session_factory() as session:
+        assert await session.scalar(select(UserRow)) is None
+        assert await session.scalar(select(ChannelRow)) is None
+        assert await session.scalar(select(MessageRow)) is None
+        assert await session.scalar(select(EventRow)) is None
+        assert await session.scalar(select(ReminderRow)) is None
+        assert await session.scalar(select(UserFactRow)) is None
+
+
+@pytest.mark.asyncio
+async def test_delete_user_leaves_other_users_intact(client, session_factory) -> None:
+    await seed_admin(session_factory)
+    await seed_user_with_messages(session_factory, user_id=42, message_count=1)
+    await seed_user_with_messages(session_factory, user_id=7, message_count=2)
+    login(client)
+
+    assert client.delete("/api/telegram-users/42").status_code == 204
+
+    async with session_factory() as session:
+        remaining = await session.scalars(select(UserRow.id))
+        assert list(remaining) == [7]
+        messages = await session.scalars(select(MessageRow))
+        assert len(list(messages)) == 2

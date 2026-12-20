@@ -201,13 +201,16 @@ class JournalApplication:
         *,
         edited: bool,
         drain: bool = True,
-    ) -> InboundUpsertResult:
+    ) -> InboundUpsertResult | None:
         """Journal one inbound observation and handle commands synchronously.
 
         Free-text extraction is triggered by draining the pending backlog.
         Telegram intake drains inline because the polling loop owns the trigger;
         web intake passes ``drain=False`` because the request must not wait on
         the model - the bot process drains on a fixed cadence instead.
+
+        A blocked user's messages are neither stored nor processed on any
+        channel: intake returns None before any write reaches the database.
         """
         telegram_in.debug(
             'message received user=%s message=%s edited=%s text="%s"',
@@ -216,6 +219,16 @@ class JournalApplication:
             edited,
             truncate_content(observation.body),
         )
+
+        async with self._uow_factory() as uow:
+            blocked = await uow.users.blocked_at(user_id=observation.user_external_id)
+        if blocked is not None:
+            logger.info(
+                "intake dropped for blocked user_id=%s channel=%s",
+                observation.user_external_id,
+                observation.channel_type,
+            )
+            return None
 
         async with self._uow_factory() as uow:
             result = await uow.journal.upsert_inbound(observation)

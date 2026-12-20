@@ -212,6 +212,23 @@ class UserRepository(Protocol):
         """Insert the user when missing and mirror the latest profile identity."""
         ...
 
+    async def blocked_at(self, *, user_id: int) -> datetime | None:
+        """The user's blocking instant, or None when missing or not blocked."""
+        ...
+
+    async def set_blocked(self, *, user_id: int, blocked_at: datetime | None) -> bool:
+        """Mark or clear the user's blocking instant; False when the user is missing."""
+        ...
+
+    async def delete_user_and_artifacts(self, *, user_id: int) -> bool:
+        """Remove the user with every channel, message, event, reminder and fact.
+
+        Channels, transcripts and memory are explicit ordered deletes because
+        the schema restricts top-level cascades deliberately; events, reminders
+        and answers cascade from their messages. False when the user is missing.
+        """
+        ...
+
 
 class ChannelRepository(Protocol):
     """Persistence port for user-owned communication channels."""

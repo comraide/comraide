@@ -756,7 +756,7 @@ async def stats_events(
     return StatsSummary(count=len(rows), sums=sums)
 
 
-_UserSummaryTuple = tuple[int, str | None, str | None, str | None, str | None, int]
+_UserSummaryTuple = tuple[int, str | None, str | None, str | None, str | None, int, datetime | None]
 
 
 def _user_summary_query() -> Select[_UserSummaryTuple]:
@@ -775,6 +775,7 @@ def _user_summary_query() -> Select[_UserSummaryTuple]:
         UserRow.first_name,
         UserRow.last_name,
         message_count.label("message_count"),
+        UserRow.blocked_at,
     )
 
 
@@ -786,6 +787,7 @@ def _to_user_summary(row: Row[_UserSummaryTuple]) -> UserSummary:
         first_name=row.first_name,
         last_name=row.last_name,
         message_count=row.message_count,
+        blocked_at=ensure_aware_utc(row.blocked_at) if row.blocked_at is not None else None,
     )
 
 
@@ -923,6 +925,24 @@ async def transcript_after(
         )
         for message, channel_type in rows
     ]
+
+
+async def delete_user_and_artifacts(session: AsyncSession, *, user_id: int) -> bool:
+    """Remove one user with everything they ever produced, in dependency order.
+
+    Top-level foreign keys restrict deletion deliberately, so the choreography
+    is explicit: transcript rows first (events, reminders and answers cascade
+    from them), then memory facts, channels and finally the user row itself.
+    """
+    exists = await session.scalar(select(UserRow.id).where(UserRow.id == user_id))
+    if exists is None:
+        return False
+    channel_ids = select(ChannelRow.id).where(ChannelRow.user_id == user_id)
+    await session.execute(delete(MessageRow).where(MessageRow.channel_id.in_(channel_ids)))
+    await session.execute(delete(UserFactRow).where(UserFactRow.user_id == user_id))
+    await session.execute(delete(ChannelRow).where(ChannelRow.user_id == user_id))
+    await session.execute(delete(UserRow).where(UserRow.id == user_id))
+    return True
 
 
 async def user_exists(session: AsyncSession, *, user_id: int) -> bool:
@@ -1297,6 +1317,25 @@ class SqlUserRepository:
     @_translates_persistence_errors
     async def set_language(self, *, user_id: int, language_code: str | None) -> None:
         await set_user_language(self._session, user_id=user_id, language_code=language_code)
+
+    @_translates_persistence_errors
+    async def blocked_at(self, *, user_id: int) -> datetime | None:
+        value = await self._session.scalar(select(UserRow.blocked_at).where(UserRow.id == user_id))
+        return ensure_aware_utc(value) if value is not None else None
+
+    @_translates_persistence_errors
+    async def set_blocked(self, *, user_id: int, blocked_at: datetime | None) -> bool:
+        result = await self._session.execute(
+            update(UserRow)
+            .where(UserRow.id == user_id)
+            .values(blocked_at=blocked_at)
+            .returning(UserRow.id)
+        )
+        return result.scalar_one_or_none() is not None
+
+    @_translates_persistence_errors
+    async def delete_user_and_artifacts(self, *, user_id: int) -> bool:
+        return await delete_user_and_artifacts(self._session, user_id=user_id)
 
     @_translates_persistence_errors
     async def upsert_identity(

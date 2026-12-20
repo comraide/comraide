@@ -3,6 +3,7 @@ import logging
 from datetime import UTC, date, timedelta
 
 import pytest
+from sqlalchemy import update as sql_update
 from sqlalchemy.exc import SQLAlchemyError
 
 import comraide.storage.repositories as repositories
@@ -14,6 +15,7 @@ from comraide.storage.database import (
     create_engine_for_url,
     create_session_factory,
 )
+from comraide.storage.models import UserRow
 from comraide.storage.repositories import stats_events, upsert_inbound
 from comraide.telegram.polling import build_application, dispatch_update
 from tests.conftest import (
@@ -1865,3 +1867,50 @@ async def test_deleted_web_message_and_artifacts_vanish(
     assert await fetch_events(session_factory) == []
     again = await application.delete_own_message(user_id=USER_ID, message_id=result.message_id)
     assert again is False
+
+
+async def test_blocked_user_messages_are_neither_stored_nor_processed(
+    application, session_factory, extractor, sender
+) -> None:
+    """Blocking drops intake before any write: no rows, no extraction, no replies."""
+    at = utc_datetime(2026, 1, 1)
+    await dispatch_update(
+        application,
+        make_update(update_id=1, message_id=1, text="Ran 5 km", sent_at=at),
+    )
+    assert len(await fetch_messages(session_factory)) >= 1
+
+    async with session_factory() as session:
+        await session.execute(
+            sql_update(UserRow).where(UserRow.id == USER_ID).values(blocked_at=at)
+        )
+        await session.commit()
+    count_before = len(await fetch_messages(session_factory))
+    outbound_before = len(await outbound_rows(session_factory))
+    calls_before = len(extractor.calls)
+
+    await dispatch_update(
+        application,
+        make_update(update_id=2, message_id=2, text="Swam 1 km", sent_at=at),
+    )
+    await dispatch_update(
+        application,
+        make_update(update_id=3, message_id=3, text="/start", sent_at=at),
+    )
+
+    assert len(await fetch_messages(session_factory)) == count_before
+    assert len(extractor.calls) == calls_before
+    assert len(await outbound_rows(session_factory)) == outbound_before
+
+    # Unblocking resumes intake immediately.
+    async with session_factory() as session:
+        await session.execute(
+            sql_update(UserRow).where(UserRow.id == USER_ID).values(blocked_at=None)
+        )
+        await session.commit()
+    extractor.when("Swam 1 km", event_result(["swimming"], {"distance_km": 1}))
+    await dispatch_update(
+        application,
+        make_update(update_id=4, message_id=4, text="Swam 1 km", sent_at=at),
+    )
+    assert len(await fetch_messages(session_factory)) > count_before

@@ -54,7 +54,7 @@ Now open `https://your-domain` in a browser to reach the admin interface, and op
 - Commands: `/list` shows recent records for a category and date range, `/stats` shows counts and totals, `/reminders` manages active reminders, `/retry` re-queues a message whose analysis failed, `/help` explains usage.
 - Supports several users on one installation, each seeing only their own data; access can be restricted to chosen Telegram user IDs.
 - A user web interface (on the user domain) where you sign in with your Telegram account through OpenID Connect — no password — and use your entire journal as a messenger-style transcript, in your language: write new entries, edit or delete your messages (deletion also removes the system's answers and everything extracted from the message), and watch answers arrive live. Web messages are processed by exactly the same pipeline as Telegram ones and are never mirrored back to Telegram.
-- A web admin interface (on the admin domain) lets the operator browse users and their full history with parsed events, and manage admin accounts.
+- A web admin interface (on the admin domain) lets the operator browse users and their full history with parsed events, manage admin accounts, and moderate users: blocking stops storing or processing anything a user writes on any channel, deletion removes the user with their entire journal irreversibly.
 
 Honest limitations: only text is understood — photos, voice messages and files are ignored. There are no charts, no advice and no unit conversion. Deleting a message in Telegram does not delete the stored copy. Groups are not supported.
 

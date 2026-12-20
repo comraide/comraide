@@ -87,6 +87,8 @@ async def send_message(
         edited=False,
         drain=False,
     )
+    if result is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="account is blocked")
     return TranscriptMessageOut(
         id=result.message_id,
         direction="inbound",
@@ -137,6 +139,8 @@ async def edit_message(
         edited=True,
         drain=False,
     )
+    if result is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="account is blocked")
     # An unchanged edit advances only the source watermark: the row keeps its
     # prior status; a changed one requeues exactly like a fresh observation.
     row_status = owned.status

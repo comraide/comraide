@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from sqlalchemy import update as sql_update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.sql.expression import select
 from starlette.testclient import TestClient
@@ -717,3 +718,25 @@ async def test_transcript_after_id_polls_forward_oldest_first(
     assert rows[0]["status"] in {"ready", "ignored"}
 
     assert client.get(f"/api/messages?after_id={ids[-1]}").json() == []
+
+
+@pytest.mark.asyncio
+async def test_send_from_blocked_user_is_forbidden_and_unstored(
+    client: TestClient,
+    fake_oidc: FakeOidcClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    await seed_web_message(session_factory)
+    complete_sign_in(client, fake_oidc, 42)
+    async with session_factory() as session:
+        await session.execute(
+            sql_update(UserRow).where(UserRow.id == 42).values(blocked_at=datetime.now(UTC))
+        )
+        await session.commit()
+
+    response = client.post("/api/messages", json={"body": "Ran 5 km"})
+    assert response.status_code == 403, response.text
+
+    async with session_factory() as session:
+        rows = await session.scalars(select(MessageRow))
+        assert len(list(rows)) == 1  # only the seeded one

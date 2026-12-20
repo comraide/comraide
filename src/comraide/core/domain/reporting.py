@@ -34,6 +34,7 @@ class UserSummary:
     first_name: str | None
     last_name: str | None
     message_count: int
+    blocked_at: datetime | None
 
 
 @dataclass(frozen=True, slots=True)
