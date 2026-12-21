@@ -168,6 +168,7 @@ class JournalApplication:
         async with self._uow_factory() as uow:
             applied = await uow.journal.finish_event(
                 event_id=event_id,
+                user_id=callback.user_id,
                 finished_at=datetime.now(UTC),
             )
             stored = await uow.users.stored_language(user_id=callback.user_id)

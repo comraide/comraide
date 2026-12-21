@@ -464,6 +464,13 @@ async def test_static_spa_serving_and_api_404(session_factory, userweb_settings,
         assert unknown_api.status_code == 404
         assert unknown_api.headers["content-type"].startswith("application/json")
 
+        # Percent-encoded traversal survives client-side normalization and
+        # reaches the handler raw; containment must hold either way.
+        for encoded in ("/%2e%2e/%2e%2e/etc/passwd", "/..%2f..%2fetc%2fpasswd"):
+            attack = static_client.get(encoded)
+            assert attack.status_code in {200, 404}
+            assert "root:" not in attack.text
+
 
 async def seed_web_message(
     session_factory: async_sessionmaker[AsyncSession],

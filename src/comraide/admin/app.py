@@ -65,6 +65,8 @@ def create_app(
                 name="static-assets",
             )
 
+        resolved_root = static_root.resolve()
+
         @application.get("/{full_path:path}", include_in_schema=False)
         async def spa_fallback(full_path: str) -> FileResponse:
             if full_path.startswith("api/"):
@@ -72,8 +74,11 @@ def create_app(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail="not found",
                 )
-            candidate = static_root / full_path
-            if full_path and candidate.is_file() and candidate.is_relative_to(static_root):
+            # resolve() collapses .. segments lexically before the containment
+            # check: is_relative_to is purely textual, so an unresolved path
+            # inside the prefix could still escape the root through ../..
+            candidate = (resolved_root / full_path).resolve()
+            if full_path and candidate.is_file() and candidate.is_relative_to(resolved_root):
                 return FileResponse(candidate)
             return FileResponse(index_file)
 

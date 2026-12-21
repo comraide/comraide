@@ -1134,11 +1134,22 @@ async def finish_event(
     session: AsyncSession,
     *,
     event_id: int,
+    user_id: int,
     finished_at: datetime,
 ) -> bool:
+    owned_messages = (
+        select(MessageRow.id)
+        .join(ChannelRow, ChannelRow.id == MessageRow.channel_id)
+        .where(ChannelRow.user_id == user_id)
+        .scalar_subquery()
+    )
     applied = await session.scalar(
         update(EventRow)
-        .where(EventRow.id == event_id, EventRow.finished_at.is_(None))
+        .where(
+            EventRow.id == event_id,
+            EventRow.message_id.in_(owned_messages),
+            EventRow.finished_at.is_(None),
+        )
         .values(finished_at=finished_at)
         .returning(EventRow.id)
     )
@@ -1360,8 +1371,13 @@ class SqlJournalRepository:
         return await current_ongoing(self._session, user_id=user_id, open_since=open_since)
 
     @_translates_persistence_errors
-    async def finish_event(self, *, event_id: int, finished_at: datetime) -> bool:
-        return await finish_event(self._session, event_id=event_id, finished_at=finished_at)
+    async def finish_event(self, *, event_id: int, user_id: int, finished_at: datetime) -> bool:
+        return await finish_event(
+            self._session,
+            event_id=event_id,
+            user_id=user_id,
+            finished_at=finished_at,
+        )
 
 
 class SqlUserRepository:

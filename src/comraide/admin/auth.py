@@ -9,6 +9,7 @@ from comraide.core.shared.security import (
     SESSION_COOKIE_NAME,
     SESSION_MAX_AGE_SECONDS,
     dump_session,
+    hash_password,
     verify_password,
 )
 
@@ -17,6 +18,16 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 _THROTTLE_WINDOW_SECONDS = 60.0
 _THROTTLE_MAX_ATTEMPTS = 5
 _THROTTLE_RETENTION = 600.0
+# The IP-independent per-email dimension bounds credential guessing against one
+# known account even when the attacker rotates source addresses (and is the
+# only effective dimension behind a reverse proxy, where every direct peer is
+# the proxy itself).
+_THROTTLE_EMAIL_WINDOW_SECONDS = 3600.0
+_THROTTLE_EMAIL_MAX_ATTEMPTS = 20
+# Verification must run even when the email is unknown: skipping it answers
+# measurably faster and enumerates valid admin emails. Any valid argon2id hash
+# works as the dummy; the password behind it does not exist.
+_DUMMY_PASSWORD_HASH = hash_password("timing-oracle-dummy")
 
 
 @dataclass(slots=True)
@@ -24,11 +35,13 @@ class LoginThrottle:
     attempts: dict[str, list[float]] = field(default_factory=dict)
 
     def is_blocked(self, key: str, now: float) -> bool:
-        recent = self._recent(key, now)
-        return len(recent) >= _THROTTLE_MAX_ATTEMPTS
+        window, limit = self._policy(key)
+        recent = self._recent(key, now, window)
+        return len(recent) >= limit
 
     def record_failure(self, key: str, now: float) -> None:
-        recent = self._recent(key, now)
+        window, _ = self._policy(key)
+        recent = self._recent(key, now, window)
         recent.append(now)
         self.attempts[key] = recent
 
@@ -39,17 +52,24 @@ class LoginThrottle:
         stale = [
             key
             for key, timestamps in self.attempts.items()
-            if not timestamps or now - timestamps[-1] > _THROTTLE_RETENTION
+            if not timestamps
+            or now - timestamps[-1] > max(self._policy(key)[0], _THROTTLE_RETENTION)
         ]
         for key in stale:
             del self.attempts[key]
 
-    def _recent(self, key: str, now: float) -> list[float]:
+    def _recent(self, key: str, now: float, window: float) -> list[float]:
         return [
             timestamp
             for timestamp in self.attempts.get(key, [])
-            if now - timestamp < _THROTTLE_WINDOW_SECONDS
+            if now - timestamp < window
         ]
+
+    @staticmethod
+    def _policy(key: str) -> tuple[float, int]:
+        if key.startswith("email|"):
+            return _THROTTLE_EMAIL_WINDOW_SECONDS, _THROTTLE_EMAIL_MAX_ATTEMPTS
+        return _THROTTLE_WINDOW_SECONDS, _THROTTLE_MAX_ATTEMPTS
 
 
 def get_throttle(request: Request) -> LoginThrottle:
@@ -76,7 +96,8 @@ async def login(
     now = time.monotonic()
     throttle.prune(now)
     key = _throttle_key(request, email)
-    if throttle.is_blocked(key, now):
+    email_key = f"email|{email}"
+    if throttle.is_blocked(key, now) or throttle.is_blocked(email_key, now):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="too many login attempts; try again later",
@@ -85,14 +106,17 @@ async def login(
     async with state.uow_factory() as uow:
         found = await uow.admins.get_admin_by_email(email)
 
-    if found is None or not verify_password(found[1], payload.password):
+    password_hash = found[1] if found is not None else _DUMMY_PASSWORD_HASH
+    if not verify_password(password_hash, payload.password) or found is None:
         throttle.record_failure(key, now)
+        throttle.record_failure(email_key, now)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="invalid email or password",
         )
 
     throttle.clear(key)
+    throttle.clear(email_key)
     admin = found[0]
     response.set_cookie(
         SESSION_COOKIE_NAME,

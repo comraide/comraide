@@ -236,12 +236,14 @@ class PendingProcessor:
                 if finish_instant is not None:
                     await uow.journal.finish_event(
                         event_id=ongoing.id,
+                        user_id=pending.user_id,
                         finished_at=finish_instant,
                     )
                 new_ongoing = next((event for event in events if event.ongoing), None)
                 if new_ongoing is not None and new_ongoing.started_at is not None:
                     await uow.journal.finish_event(
                         event_id=ongoing.id,
+                        user_id=pending.user_id,
                         finished_at=new_ongoing.started_at,
                     )
             if facts:

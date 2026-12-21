@@ -1777,6 +1777,49 @@ async def test_finish_button_closes_event_exactly_once(
     assert sender.callback_answers[-1] == "This event is already finished."
 
 
+async def test_finish_callback_cannot_close_another_users_event(
+    settings, session_factory, extractor, sender
+) -> None:
+    """Event ids are sequential and enumerable, and crafted callback data can
+    carry any of them: the finish write must be scoped to the pressing user."""
+    multi_user_settings = settings.model_copy(update={"allowed_user_ids": frozenset({42, 43})})
+    application = build_application(
+        settings=multi_user_settings,
+        session_factory=session_factory,
+        sender=sender,
+        extractor=extractor,
+    )
+    extractor.when("started a workout", events_result(ongoing_root(["workout"])))
+    await dispatch_update(
+        application,
+        make_update(
+            update_id=1,
+            message_id=1,
+            text="I've just started a workout",
+            sent_at=utc_datetime(2026, 1, 1, 10, 0),
+        ),
+    )
+    events = await fetch_events(session_factory)
+    event_id = events[0].id
+
+    # A different allowed user (43) fires a crafted callback at the victim's event.
+    await dispatch_update(
+        application,
+        make_callback_update(update_id=2, data=f"event:finish:{event_id}", user_id=43),
+    )
+
+    events = await fetch_events(session_factory)
+    assert events[0].finished_at is None, "a foreign user must not finish the event"
+
+    # The owner still can.
+    await dispatch_update(
+        application,
+        make_callback_update(update_id=3, data=f"event:finish:{event_id}"),
+    )
+    events = await fetch_events(session_factory)
+    assert events[0].finished_at is not None
+
+
 async def test_finish_message_records_model_resolved_finish_time(
     application, session_factory, extractor, sender
 ) -> None:

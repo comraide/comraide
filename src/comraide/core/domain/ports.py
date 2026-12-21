@@ -152,8 +152,13 @@ class JournalRepository(Protocol):
         """The user's open continuous root event started after the cutoff instant."""
         ...
 
-    async def finish_event(self, *, event_id: int, finished_at: datetime) -> bool:
-        """Close an open event exactly once; False when already finished or missing."""
+    async def finish_event(self, *, event_id: int, user_id: int, finished_at: datetime) -> bool:
+        """Close an open event exactly once, owned by the user; False otherwise.
+
+        The owner filter is an authorization boundary: event ids are sequential
+        and enumerable, so without it any user could close another user's
+        ongoing events through crafted callback data.
+        """
         ...
 
 

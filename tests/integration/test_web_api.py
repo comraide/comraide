@@ -7,7 +7,7 @@ from starlette.testclient import TestClient
 
 import comraide.cli.create_admin as cli
 from comraide.admin.app import create_app
-from comraide.core.shared.security import hash_password
+from comraide.core.shared.security import hash_password, verify_password
 from comraide.storage.models import (
     AdminRow,
     ChannelRow,
@@ -137,6 +137,54 @@ async def test_login_logout_and_me_flow(client, session_factory) -> None:
     logout = client.post("/api/auth/logout")
     assert logout.status_code == 204
     assert client.get("/api/auth/me").status_code == 401
+
+
+async def test_login_verifies_password_even_for_unknown_email(
+    client, session_factory, monkeypatch
+) -> None:
+    """Skipping verification for unknown emails answers measurably faster and
+    enumerates valid admin accounts; the verify call must run either way."""
+    await seed_admin(session_factory)
+    calls = []
+    real_verify = verify_password
+
+    def spy(password_hash: str, password: str) -> bool:
+        calls.append(password)
+        return real_verify(password_hash, password)
+
+    monkeypatch.setattr("comraide.admin.auth.verify_password", spy)
+
+    unknown = client.post(
+        "/api/auth/login", json={"email": "ghost@example.com", "password": "any-password-1"}
+    )
+    assert unknown.status_code == 401
+    assert len(calls) == 1, "verification must run even when the email is unknown"
+
+    wrong = client.post(
+        "/api/auth/login", json={"email": ADMIN_EMAIL, "password": "wrong-password"}
+    )
+    assert wrong.status_code == 401
+    assert len(calls) == 2
+
+
+async def test_login_email_throttle_dimension_bounds_ip_rotation(
+    client, session_factory, monkeypatch
+) -> None:
+    """The per-email budget applies even when every failure arrives from a
+    fresh source address, which the per-IP dimension alone cannot bound."""
+    await seed_admin(session_factory)
+    monkeypatch.setattr(
+        "comraide.admin.auth._THROTTLE_MAX_ATTEMPTS", 1000
+    )
+    for _ in range(20):
+        response = client.post(
+            "/api/auth/login", json={"email": ADMIN_EMAIL, "password": "wrong-password"}
+        )
+        assert response.status_code == 401
+    blocked = client.post(
+        "/api/auth/login", json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD}
+    )
+    assert blocked.status_code == 429
 
 
 async def test_login_throttling_after_repeated_failures(client, session_factory) -> None:
@@ -434,6 +482,11 @@ async def test_static_spa_serving_and_api_404(session_factory, admin_settings, t
         traversal = static_client.get("/../../etc/passwd")
         assert traversal.status_code in {200, 404}
         assert "root:" not in traversal.text
+
+        for encoded in ("/%2e%2e/%2e%2e/etc/passwd", "/..%2f..%2fetc%2fpasswd"):
+            attack = static_client.get(encoded)
+            assert attack.status_code in {200, 404}
+            assert "root:" not in attack.text
 
 
 async def test_create_admin_account_persists_and_rejects_duplicates(
