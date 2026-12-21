@@ -381,5 +381,11 @@ msgstr "Да"
 msgid "webui.cancel"
 msgstr "Отмена"
 
+msgid "webui.empty_today"
+msgstr "Здесь пока пусто. Напишите мне что-нибудь, что стоит сохранить."
+
+msgid "webui.today"
+msgstr "Сегодня"
+
 msgid "webui.save"
 msgstr "Сохранить"

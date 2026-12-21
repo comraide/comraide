@@ -20,6 +20,8 @@ export const FALLBACK_STRINGS: Record<string, string> = {
   'webui.yes': 'Yes',
   'webui.cancel': 'Cancel',
   'webui.save': 'Save',
+  'webui.today': 'Today',
+  'webui.empty_today': 'Nothing here yet. Write me something worth saving.',
 };
 
 const I18nContext = createContext<UiStrings>({ locale: 'en', strings: FALLBACK_STRINGS });

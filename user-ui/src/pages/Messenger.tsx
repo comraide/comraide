@@ -5,13 +5,14 @@ import { useAuth } from '../auth';
 import { MessageBubble } from '../components/MessageBubble';
 import { useI18n } from '../i18n';
 import { useTranscript } from '../useTranscript';
+import { buildTranscriptItems } from '../transcriptItems';
 
 function isTouchDevice(): boolean {
   return 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 }
 
 export function MessengerPage() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { user, signOut } = useAuth();
   const { messages, loading, hasMore, loadOlder, trackSent, applyEdit, removeWithAnswers } =
     useTranscript();
@@ -116,6 +117,8 @@ export function MessengerPage() {
   const displayName =
     user && (user.first_name ?? user.username ?? `#${user.id}`);
 
+  const items = buildTranscriptItems(messages, locale, t('webui.today'), t('webui.empty_today'));
+
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-slate-950">
       <header className="flex shrink-0 items-center justify-between border-b border-slate-800 px-4 py-3">
@@ -138,9 +141,12 @@ export function MessengerPage() {
         ref={scrollRef}
         className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col overflow-y-auto px-4 py-6"
       >
+        {/* mt-auto anchors sparse content to the bottom, messenger-style; once the
+            transcript overflows, the margin collapses and scrolling is unaffected. */}
+        <div className="mt-auto flex flex-col">
         {loading && <p className="text-center text-sm text-slate-500">{t('webui.loading')}</p>}
         {!loading && messages.length === 0 && (
-          <p className="mt-20 text-center text-sm text-slate-500">{t('webui.empty_transcript')}</p>
+          <p className="mb-6 text-center text-sm text-slate-500">{t('webui.empty_transcript')}</p>
         )}
         {!loading && messages.length > 0 && hasMore && (
           <button
@@ -151,27 +157,46 @@ export function MessengerPage() {
             {t('webui.load_older')}
           </button>
         )}
-        <div className="flex flex-col gap-2">
-          {messages.map((message) => (
-            <MessageBubble
-              key={message.id}
-              message={message}
-              editing={editingId === message.id}
-              editDraft={editDraft}
-              active={activeId === message.id}
-              confirmingDelete={confirmingDeleteId === message.id}
-              onToggleActive={() => toggleActive(message)}
-              onEditDraftChange={setEditDraft}
-              onEditStart={() => startEdit(message)}
-              onEditCancel={() => setEditingId(null)}
-              onEditSave={() => void saveEdit()}
-              onDeleteRequest={() => setConfirmingDeleteId(message.id)}
-              onDeleteConfirm={() => void confirmDelete(message)}
-              onDeleteCancel={() => setConfirmingDeleteId(null)}
-            />
-          ))}
-        </div>
+        {!loading && (
+          <div className="flex flex-col gap-2">
+            {items.map((item) =>
+              item.kind === 'header' ? (
+                <div
+                  key={item.key}
+                  className="mt-3 mb-1 flex items-center gap-3 first:mt-0"
+                  data-testid="day-header"
+                >
+                  <div className="h-px flex-1 bg-slate-800" />
+                  <span className="text-base font-semibold text-slate-400">{item.label}</span>
+                  <div className="h-px flex-1 bg-slate-800" />
+                </div>
+              ) : item.kind === 'empty-today' ? (
+                <p key={item.key} className="mt-2 text-center text-sm text-slate-500">
+                  {item.label}
+                </p>
+              ) : (
+                <MessageBubble
+                  key={item.message.id}
+                  message={item.message}
+                  editing={editingId === item.message.id}
+                  editDraft={editDraft}
+                  active={activeId === item.message.id}
+                  confirmingDelete={confirmingDeleteId === item.message.id}
+                  onToggleActive={() => toggleActive(item.message)}
+                  onEditDraftChange={setEditDraft}
+                  onEditStart={() => startEdit(item.message)}
+                  onEditCancel={() => setEditingId(null)}
+                  onEditSave={() => void saveEdit()}
+                  onDeleteRequest={() => setConfirmingDeleteId(item.message.id)}
+                  onDeleteConfirm={() => void confirmDelete(item.message)}
+                  onDeleteCancel={() => setConfirmingDeleteId(null)}
+                />
+              ),
+            )}
+          </div>
+        )}
         <div ref={bottomRef} />
+        </div>
       </main>
       <footer className="shrink-0 border-t border-slate-800 px-4 py-3">
         <form

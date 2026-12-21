@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { AuthProvider } from '../auth';
 import { MessengerPage } from '../pages/Messenger';
+import { buildTranscriptItems } from '../transcriptItems';
 import { SignInPage } from '../pages/SignIn';
 
 function jsonResponse(payload: unknown, status = 200): Response {
@@ -353,5 +354,146 @@ describe('MessengerPage polling merge', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+function fixtureMessage(id: number, sentAt: Date, direction = 'inbound') {
+  return {
+    id,
+    direction,
+    body: `message ${id}`,
+    sent_at: sentAt.toISOString(),
+    channel_type: 'web',
+    status: 'ready',
+    in_reply_to_id: null,
+    source_changed_at: sentAt.toISOString(),
+  };
+}
+
+describe('buildTranscriptItems', () => {
+  const now = new Date(2026, 11, 21, 10, 0, 0); // December 21, 2026 local time
+
+  it('inserts a header wherever the day changes and not within one day', () => {
+    const items = buildTranscriptItems(
+      [
+        fixtureMessage(1, new Date(2026, 11, 12, 9)),
+        fixtureMessage(2, new Date(2026, 11, 12, 18)),
+        fixtureMessage(3, new Date(2026, 11, 14, 8)),
+      ],
+      'en',
+      'Today',
+      'Nothing here yet.',
+      now,
+    );
+    const headers = items.filter((item) => item.kind === 'header');
+    // one header per distinct message day plus the trailing Today header
+    expect(headers).toHaveLength(3);
+    const sequence = items.map((item) => item.kind);
+    expect(sequence).toEqual([
+      'header',
+      'message',
+      'message',
+      'header',
+      'message',
+      'header',
+      'empty-today',
+    ]);
+  });
+
+  it('ends with the Today header and the invite hint when nothing was written today', () => {
+    const items = buildTranscriptItems([fixtureMessage(1, new Date(2026, 11, 12, 9))], 'en', 'Today', 'Nothing here yet.', now);
+    const header = items[items.length - 2];
+    expect(header.kind).toBe('header');
+    if (header.kind === 'header') {
+      expect(header.label).toMatch(/^Today, /);
+    }
+    const last = items[items.length - 1];
+    expect(last.kind).toBe('empty-today');
+    if (last.kind === 'empty-today') {
+      expect(last.label).toBe('Nothing here yet.');
+    }
+  });
+
+  it('omits the invite hint when today already has messages', () => {
+    const items = buildTranscriptItems([fixtureMessage(1, new Date(2026, 11, 21, 8))], 'en', 'Today', 'Nothing here yet.', now);
+    expect(items.some((item) => item.kind === 'empty-today')).toBe(false);
+  });
+
+  it('omits the invite hint in a completely empty transcript, which has its own hint', () => {
+    const items = buildTranscriptItems([], 'en', 'Today', 'Nothing here yet.', now);
+    expect(items.some((item) => item.kind === 'empty-today')).toBe(false);
+  });
+
+  it('labels the inline header for today without duplicating it at the end', () => {
+    const items = buildTranscriptItems([fixtureMessage(1, new Date(2026, 11, 21, 8))], 'en', 'Today', 'Nothing here yet.', now);
+    const headers = items.filter((item) => item.kind === 'header');
+    expect(headers).toHaveLength(1);
+    if (headers[0].kind === 'header') {
+      expect(headers[0].label).toMatch(/^Today, /);
+    }
+  });
+
+  it('shows the Today header even for a completely empty transcript', () => {
+    const items = buildTranscriptItems([], 'en', 'Today', 'Nothing here yet.', now);
+    expect(items).toHaveLength(1);
+    expect(items[0].kind).toBe('header');
+  });
+
+  it('formats the header in the interface locale with weekday and month name', () => {
+    const items = buildTranscriptItems([fixtureMessage(1, new Date(2026, 11, 14, 8))], 'en', 'Today', 'Nothing here yet.', now);
+    const first = items[0];
+    if (first.kind === 'header') {
+      // December 14, 2026 is a Monday
+      expect(first.label).toContain('Mon');
+      expect(first.label).toContain('December');
+      expect(first.label).toContain('14');
+    }
+  });
+
+  it('formats russian dates with the russian month name', () => {
+    const items = buildTranscriptItems([fixtureMessage(1, new Date(2026, 11, 14, 8))], 'ru', 'Сегодня', 'Nothing here yet.', now);
+    const first = items[0];
+    if (first.kind === 'header') {
+      expect(first.label).toContain('декабря');
+    }
+  });
+
+  it('includes the year only for days outside the current year', () => {
+    const items = buildTranscriptItems(
+      [
+        fixtureMessage(1, new Date(2025, 11, 14, 8)),
+        fixtureMessage(2, new Date(2026, 11, 14, 8)),
+      ],
+      'en',
+      'Today',
+      'Nothing here yet.',
+      now,
+    );
+    const headers = items.filter((item) => item.kind === 'header');
+    if (headers[0].kind === 'header') {
+      expect(headers[0].label).toContain('2025');
+    }
+    if (headers[1].kind === 'header') {
+      expect(headers[1].label).not.toContain('2026');
+    }
+  });
+});
+
+describe('MessengerPage day headers', () => {
+  it('renders day headers between the messages and a trailing Today header', async () => {
+    mockTranscriptApi();
+    renderMessenger();
+    await waitFor(() => expect(screen.getByText('I made a workout')).toBeInTheDocument());
+
+    const headers = screen.getAllByTestId('day-header');
+    // both fixture messages share one past day, plus the trailing Today header
+    expect(headers.length).toBeGreaterThanOrEqual(2);
+    const lastLabel = headers[headers.length - 1].textContent ?? '';
+    expect(lastLabel).toMatch(/^Today, /);
+    // the header sits before the first message in the visual order
+    const firstMessage = screen.getByText('I made a workout');
+    expect(
+      headers[0].compareDocumentPosition(firstMessage) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 });

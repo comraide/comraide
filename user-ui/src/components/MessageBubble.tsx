@@ -1,8 +1,8 @@
 import type { TranscriptMessage } from '../api';
 import { useI18n } from '../i18n';
 
-export function formatInstant(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, {
+export function formatInstant(iso: string, locale: string): string {
+  return new Date(iso).toLocaleString(locale, {
     day: 'numeric',
     month: 'short',
     hour: '2-digit',
@@ -112,7 +112,7 @@ export interface MessageBubbleProps {
 }
 
 export function MessageBubble(props: MessageBubbleProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { message } = props;
   const inbound = message.direction === 'inbound';
   return (
@@ -154,7 +154,7 @@ export function MessageBubble(props: MessageBubbleProps) {
         <>
           <p className="whitespace-pre-wrap text-sm">{message.body}</p>
           <p className="mt-1 text-right text-[10px] text-slate-400">
-            {formatInstant(message.sent_at)}
+            {formatInstant(message.sent_at, locale)}
           </p>
           {inbound && (
             <MessageActions

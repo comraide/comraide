@@ -33,6 +33,8 @@ UI_STRING_KEYS = (
     "webui.yes",
     "webui.cancel",
     "webui.save",
+    "webui.today",
+    "webui.empty_today",
 )
 
 

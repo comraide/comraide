@@ -368,5 +368,11 @@ msgstr "Yes"
 msgid "webui.cancel"
 msgstr "Cancel"
 
+msgid "webui.empty_today"
+msgstr "Nothing here yet. Write me something worth saving."
+
+msgid "webui.today"
+msgstr "Today"
+
 msgid "webui.save"
 msgstr "Save"
