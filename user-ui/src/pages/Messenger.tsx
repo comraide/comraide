@@ -5,6 +5,7 @@ import { useAuth } from '../auth';
 import { MessageBubble } from '../components/MessageBubble';
 import { useI18n } from '../i18n';
 import { useTranscript } from '../useTranscript';
+import { useOngoingEvent } from '../useOngoingEvent';
 import { buildTranscriptItems } from '../transcriptItems';
 
 function isTouchDevice(): boolean {
@@ -16,6 +17,7 @@ export function MessengerPage() {
   const { user, signOut } = useAuth();
   const { messages, loading, hasMore, loadOlder, trackSent, applyEdit, removeWithAnswers } =
     useTranscript();
+  const { finishLabel, finishing, finish } = useOngoingEvent();
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [activeId, setActiveId] = useState<number | null>(null);
@@ -198,6 +200,19 @@ export function MessengerPage() {
         <div ref={bottomRef} />
         </div>
       </main>
+      {finishLabel !== null && (
+        <div className="shrink-0 border-t border-slate-800 px-4 pt-3">
+          <button
+            type="button"
+            data-testid="finish-ongoing"
+            disabled={finishing}
+            onClick={() => void finish()}
+            className="mx-auto block w-full max-w-2xl rounded-xl bg-emerald-800 px-4 py-2.5 text-sm font-semibold text-slate-100 hover:bg-emerald-700 disabled:opacity-50"
+          >
+            {finishLabel}
+          </button>
+        </div>
+      )}
       <footer className="shrink-0 border-t border-slate-800 px-4 py-3">
         <form
           onSubmit={(event) => {

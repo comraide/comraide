@@ -31,3 +31,11 @@ class MessageIn(BaseModel):
 class UiStringsOut(BaseModel):
     locale: str
     strings: dict[str, str]
+
+
+class OngoingOut(BaseModel):
+    finish_label: str
+
+
+class FinishOut(BaseModel):
+    finished: bool

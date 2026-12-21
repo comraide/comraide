@@ -86,3 +86,17 @@ export async function deleteMessage(id: number): Promise<void> {
     });
   }
 }
+
+export interface OngoingState {
+  finish_label: string;
+}
+
+export function fetchOngoing(): Promise<OngoingState | null> {
+  return request<OngoingState | null>('/api/events/ongoing');
+}
+
+export function finishOngoing(): Promise<{ finished: boolean }> {
+  return request<{ finished: boolean }>('/api/events/ongoing/finish', {
+    method: 'POST',
+  });
+}

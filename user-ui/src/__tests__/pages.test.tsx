@@ -149,6 +149,100 @@ describe('MessengerPage', () => {
 
     await waitFor(() => expect(screen.getByText(/no messages yet/i)).toBeInTheDocument());
   });
+
+  it('shows the finish button with the derived label while an event is ongoing', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url === '/api/auth/me') {
+        return Promise.resolve(jsonResponse(userPayload));
+      }
+      if (url === '/api/messages') {
+        return Promise.resolve(jsonResponse([]));
+      }
+      if (url === '/api/events/ongoing') {
+        return Promise.resolve(jsonResponse({ finish_label: 'Finish workout' }));
+      }
+      return Promise.resolve(jsonResponse({ detail: 'unexpected' }, 404));
+    });
+
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <MessengerPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('finish-ongoing')).toBeInTheDocument());
+    expect(screen.getByTestId('finish-ongoing')).toHaveTextContent('Finish workout');
+  });
+
+  it('hides the finish button when nothing is ongoing', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url === '/api/auth/me') {
+        return Promise.resolve(jsonResponse(userPayload));
+      }
+      if (url === '/api/messages') {
+        return Promise.resolve(jsonResponse([]));
+      }
+      if (url === '/api/events/ongoing') {
+        return Promise.resolve(jsonResponse(null));
+      }
+      return Promise.resolve(jsonResponse({ detail: 'unexpected' }, 404));
+    });
+
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <MessengerPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect(screen.getByText(/no messages yet/i)).toBeInTheDocument());
+    expect(screen.queryByTestId('finish-ongoing')).not.toBeInTheDocument();
+  });
+
+  it('posts the finish and hides the button once the event closes', async () => {
+    let ongoing: { finish_label: string } | null = { finish_label: 'Finish workout' };
+    const finishCalls: string[] = [];
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (url === '/api/auth/me') {
+        return Promise.resolve(jsonResponse(userPayload));
+      }
+      if (url === '/api/messages') {
+        return Promise.resolve(jsonResponse([]));
+      }
+      if (url === '/api/events/ongoing') {
+        return Promise.resolve(jsonResponse(ongoing));
+      }
+      if (url === '/api/events/ongoing/finish' && init?.method === 'POST') {
+        finishCalls.push(url);
+        ongoing = null;
+        return Promise.resolve(jsonResponse({ finished: true }));
+      }
+      return Promise.resolve(jsonResponse({ detail: 'unexpected' }, 404));
+    });
+
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <MessengerPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    const button = await screen.findByTestId('finish-ongoing');
+    fireEvent.click(button);
+
+    await waitFor(() => expect(screen.queryByTestId('finish-ongoing')).not.toBeInTheDocument());
+    expect(finishCalls).toHaveLength(1);
+  });
 });
 
 function transcriptFixture() {

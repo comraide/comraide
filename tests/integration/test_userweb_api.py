@@ -778,3 +778,116 @@ async def test_send_from_blocked_user_is_forbidden_and_unstored(
     async with session_factory() as session:
         rows = await session.scalars(select(MessageRow))
         assert len(list(rows)) == 1  # only the seeded one
+async def seed_ongoing_event(
+    session_factory: async_sessionmaker[AsyncSession],
+    user_id: int = 42,
+    finish_label: str = "Finish workout",
+) -> int:
+    """One user with an open continuous event; returns the event id."""
+    async with session_factory() as session:
+        session.add(UserRow(id=user_id, language_code="en"))
+        await session.flush()
+        channel = ChannelRow(user_id=user_id, type="telegram", external_id=user_id)
+        session.add(channel)
+        await session.flush()
+        sent = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+        message = MessageRow(
+            channel_id=channel.id,
+            external_id=1000,
+            direction="inbound",
+            body="started working out",
+            sent_at=sent,
+            source_changed_at=sent,
+            last_update_id=1000,
+            timezone="UTC",
+            status="ready",
+            generation=1,
+        )
+        session.add(message)
+        await session.flush()
+        event = EventRow(
+            message_id=message.id,
+            parent_id=None,
+            tags=["workout"],
+            event_date=sent.date(),
+            data={},
+            started_at=datetime.now(UTC),
+            finish_label=finish_label,
+        )
+        session.add(event)
+        await session.flush()
+        event_id = event.id
+        await session.commit()
+    return event_id
+
+
+@pytest.mark.asyncio
+async def test_ongoing_requires_authentication(client: TestClient) -> None:
+    assert client.get("/api/events/ongoing").status_code == 401
+    assert client.post("/api/events/ongoing/finish").status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_ongoing_is_null_without_an_open_event(
+    client: TestClient,
+    fake_oidc: FakeOidcClient,
+) -> None:
+    complete_sign_in(client, fake_oidc, user_id=42)
+    response = client.get("/api/events/ongoing")
+    assert response.status_code == 200
+    assert response.json() is None
+
+
+@pytest.mark.asyncio
+async def test_ongoing_returns_the_derived_finish_label(
+    client: TestClient,
+    fake_oidc: FakeOidcClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    await seed_ongoing_event(session_factory, finish_label="Finish workout")
+    complete_sign_in(client, fake_oidc, user_id=42)
+    response = client.get("/api/events/ongoing")
+    assert response.status_code == 200
+    assert response.json() == {"finish_label": "Finish workout"}
+
+
+@pytest.mark.asyncio
+async def test_finish_closes_the_event_once_and_the_button_state_clears(
+    client: TestClient,
+    fake_oidc: FakeOidcClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    event_id = await seed_ongoing_event(session_factory)
+    complete_sign_in(client, fake_oidc, user_id=42)
+
+    first = client.post("/api/events/ongoing/finish")
+    assert first.status_code == 200
+    assert first.json() == {"finished": True}
+    assert client.get("/api/events/ongoing").json() is None
+
+    second = client.post("/api/events/ongoing/finish")
+    assert second.json() == {"finished": False}
+
+    async with session_factory() as session:
+        row = await session.get(EventRow, event_id)
+        assert row is not None
+        assert row.finished_at is not None
+
+
+@pytest.mark.asyncio
+async def test_ongoing_never_crosses_user_boundaries(
+    client: TestClient,
+    fake_oidc: FakeOidcClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    event_id = await seed_ongoing_event(session_factory, user_id=7)
+    complete_sign_in(client, fake_oidc, user_id=42)
+
+    assert client.get("/api/events/ongoing").json() is None
+    response = client.post("/api/events/ongoing/finish")
+    assert response.json() == {"finished": False}
+
+    async with session_factory() as session:
+        row = await session.get(EventRow, event_id)
+        assert row is not None
+        assert row.finished_at is None

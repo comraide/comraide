@@ -17,7 +17,7 @@ from comraide.storage.database import (
 )
 from comraide.storage.repositories import uow_factory
 from comraide.storage.web_delivery import WebSender
-from comraide.userweb import auth, i18n, messages
+from comraide.userweb import auth, events, i18n, messages
 from comraide.userweb.config import UserwebSettings, get_userweb_settings
 from comraide.userweb.deps import UserWebState
 from comraide.userweb.oidc import LiveOidcClient, OidcClient, map_telegram_claims, telegram_provider
@@ -81,6 +81,7 @@ def create_app(
     )
 
     application.include_router(auth.router)
+    application.include_router(events.router)
     application.include_router(messages.router)
     application.include_router(i18n.router)
 
