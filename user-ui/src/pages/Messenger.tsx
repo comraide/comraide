@@ -305,10 +305,14 @@ export function MessengerPage() {
           />
           <button
             type="submit"
+            aria-label={t('webui.send')}
+            title={t('webui.send')}
             disabled={!draft.trim() || sending}
-            className="rounded-xl bg-emerald-700 px-4 py-2 text-sm font-medium text-slate-100 hover:bg-emerald-600 disabled:opacity-50"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-emerald-700 text-slate-100 hover:bg-emerald-600 disabled:opacity-50"
           >
-            {t('webui.send')}
+            <svg viewBox="0 0 24 24" fill="currentColor" className="h-5 w-5" aria-hidden="true">
+              <path d="M3.4 20.4 20.85 12 3.4 3.6l-.01 6.53L14 12 3.39 13.87z" />
+            </svg>
           </button>
         </form>
       </footer>

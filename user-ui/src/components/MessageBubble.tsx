@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { TranscriptMessage } from '../api';
 import { useI18n } from '../i18n';
 
@@ -140,6 +140,73 @@ function reducedMotion(): boolean {
   );
 }
 
+// The clock time floats in the top right corner and the body starts below it,
+// so long messages keep the full width. A short message may instead share the
+// first line with the corner cluster: the component measures whether the whole
+// body renders as a single line that fits beside the cluster with a decent
+// gap, in which case the top padding is dropped and the message rises to the
+// top row. Bodies sitting under a reply row never intersect the corner at all
+// because the row occupies the top strip, so they skip the padding outright.
+const CORNER_GAP_PX = 16;
+
+function CornerAdaptiveContent(props: {
+  time: string;
+  showSpinner: boolean;
+  body: string;
+  needsClearance: boolean;
+}) {
+  const [compact, setCompact] = useState(false);
+  const textRef = useRef<HTMLSpanElement | null>(null);
+  const clusterRef = useRef<HTMLSpanElement | null>(null);
+  const containerRef = useRef<HTMLParagraphElement | null>(null);
+
+  useLayoutEffect(() => {
+    const measure = () => {
+      const span = textRef.current;
+      const cluster = clusterRef.current;
+      const box = containerRef.current;
+      if (!span || !cluster || !box) {
+        return;
+      }
+      // An inline element yields one client rect per line fragment, so a
+      // single rect proves the body never wraps; widths are then compared
+      // against the container with the gap reserve.
+      const singleLine = span.getClientRects().length <= 1;
+      const fits = span.offsetWidth + cluster.offsetWidth + CORNER_GAP_PX <= box.clientWidth;
+      setCompact(singleLine && fits);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    const observer = new ResizeObserver(measure);
+    for (const element of [textRef.current, clusterRef.current, containerRef.current]) {
+      if (element) {
+        observer.observe(element);
+      }
+    }
+    return () => observer.disconnect();
+  }, [props.body, props.time, props.showSpinner]);
+
+  return (
+    <>
+      <span
+        ref={clusterRef}
+        className="absolute top-1.5 right-3 flex items-center gap-1.5 text-[10px] text-slate-400"
+      >
+        {props.showSpinner && <Spinner />}
+        {props.time}
+      </span>
+      <p
+        ref={containerRef}
+        className={`${compact || !props.needsClearance ? '' : 'pt-4'} whitespace-pre-wrap text-sm`}
+      >
+        <span ref={textRef}>{props.body}</span>
+      </p>
+    </>
+  );
+}
+
 export function MessageBubble(props: MessageBubbleProps) {
   const { locale } = useI18n();
   const { t } = useI18n();
@@ -207,9 +274,6 @@ export function MessageBubble(props: MessageBubbleProps) {
         data-message-id={message.id}
         className="group relative max-w-[80%] self-start rounded-2xl bg-slate-800 px-4 py-2 text-slate-200"
       >
-        <span className="absolute top-1.5 right-3 text-[10px] text-slate-400">
-          {formatInstant(message.sent_at, locale)}
-        </span>
         {source !== null && (
           <button
             type="button"
@@ -224,12 +288,17 @@ export function MessageBubble(props: MessageBubbleProps) {
             <span className="line-clamp-2 text-xs">{source.body}</span>
           </button>
         )}
-        <p className="pr-10 whitespace-pre-wrap text-sm">{message.body}</p>
+        <CornerAdaptiveContent
+          time={formatInstant(message.sent_at, locale)}
+          showSpinner={false}
+          body={message.body}
+          needsClearance={source === null}
+        />
       </div>
     );
   }
 
-  const body = props.editing ? (
+  const editForm = (
     <div onClick={(event) => event.stopPropagation()} className="flex flex-col gap-2">
       <textarea
         value={props.editDraft}
@@ -255,44 +324,45 @@ export function MessageBubble(props: MessageBubbleProps) {
         </button>
       </div>
     </div>
-  ) : (
-    <p className="pr-10 whitespace-pre-wrap text-sm">{message.body}</p>
   );
 
-  // The action column lives inside the bubble on its left: edit/delete
-  // buttons on top, the waiting spinner pinned to the bottom corner while the
-  // answer is outstanding. The answer half is always mounted inside a zero-or
-  // full-height grid track so its arrival animates as a downward roll-out.
+  // The action column lives outside the bubble on its left, while the waiting
+  // spinner sits inside at the top right, just before the clock time. The
+  // answer half is always mounted inside a zero-or full-height grid track so
+  // its arrival animates as a downward roll-out.
   return (
     <div
       ref={rowRef}
       data-message-id={message.id}
       className={`group flex items-stretch self-end ${merged ? 'w-full' : 'max-w-[80%]'}`}
     >
+      <div className="flex w-7 shrink-0 flex-col items-center pt-1.5 pr-1">
+        <EditDeleteButtons
+          visible={props.active}
+          confirmingDelete={props.confirmingDelete}
+          onEdit={props.onEditStart}
+          onDeleteRequest={props.onDeleteRequest}
+          onDeleteConfirm={props.onDeleteConfirm}
+          onDeleteCancel={props.onDeleteCancel}
+        />
+      </div>
       <div onClick={props.onToggleActive} className="flex min-w-0 flex-1 flex-col">
         <div
           data-testid="inbound-bubble"
-          className={`relative flex items-stretch gap-1 bg-emerald-900/60 px-3 py-2 text-slate-100 transition-[border-radius] duration-500 ${
+          className={`relative bg-emerald-900/60 px-3 py-2 text-slate-100 transition-[border-radius] duration-500 ${
             merged ? 'rounded-t-2xl' : 'rounded-2xl'
           }`}
         >
-          {!props.editing && (
-            <span className="absolute top-1.5 right-3 text-[10px] text-slate-400">
-              {formatInstant(message.sent_at, locale)}
-            </span>
-          )}
-          <div className="flex flex-col items-center justify-between pb-0.5">
-            <EditDeleteButtons
-              visible={props.active}
-              confirmingDelete={props.confirmingDelete}
-              onEdit={props.onEditStart}
-              onDeleteRequest={props.onDeleteRequest}
-              onDeleteConfirm={props.onDeleteConfirm}
-              onDeleteCancel={props.onDeleteCancel}
+          {props.editing ? (
+            <div className="min-w-0">{editForm}</div>
+          ) : (
+            <CornerAdaptiveContent
+              time={formatInstant(message.sent_at, locale)}
+              showSpinner={!merged}
+              body={message.body}
+              needsClearance
             />
-            {!merged && !props.editing && <Spinner />}
-          </div>
-          <div className="min-w-0 flex-1 pt-0.5">{body}</div>
+          )}
         </div>
         <div
           className={`grid transition-[grid-template-rows] duration-500 ease-out ${
