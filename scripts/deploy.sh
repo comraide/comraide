@@ -357,6 +357,17 @@ ask_database_mode() {
     fi
 }
 
+use_existing_env() {
+    database_mode=$(derive_database_mode_from_env)
+    if [[ $database_mode == compose ]]; then
+        compose_profile_args+=(--profile compose-db)
+    else
+        prepare_external_mode_from_env
+    fi
+    validate_existing_env "$database_mode"
+    info 'Using existing .env.'
+}
+
 derive_database_mode_from_env() {
     local profiles
 
@@ -389,6 +400,18 @@ main() {
     unset DATABASE_URL
     unset POSTGRES_PASSWORD
     local overwrite_choice env_backup was_running=false compose_version
+    local assume_yes=false argument
+
+    for argument in "$@"; do
+        case $argument in
+            -y|--yes)
+                assume_yes=true
+                ;;
+            *)
+                fail "unknown argument: $argument (usage: deploy.sh [-y|--yes])"
+                ;;
+        esac
+    done
 
     tty_readable=false
     if (true < /dev/tty) 2>/dev/null; then
@@ -411,34 +434,34 @@ main() {
     download_compose
 
     if [[ -f .env ]]; then
-        while true; do
-            printf 'Existing .env found. Use it or overwrite it? [u/o]: '
-            IFS= read -r overwrite_choice <&9 || fail 'input ended while reading the .env choice'
-            case ${overwrite_choice,,} in
-                ''|u|use)
-                    database_mode=$(derive_database_mode_from_env)
-                    if [[ $database_mode == compose ]]; then
-                        compose_profile_args+=(--profile compose-db)
-                    else
-                        prepare_external_mode_from_env
-                    fi
-                    validate_existing_env "$database_mode"
-                    info 'Using existing .env.'
-                    break
-                    ;;
-                o|overwrite)
-                    env_backup=.env.backup.$(date +%Y%m%d%H%M%S).$$
-                    cp -p .env "$env_backup"
-                    chmod 600 "$env_backup"
-                    ask_database_mode
-                    collect_new_env "$database_mode" "$external_database_url"
-                    info "Wrote a new .env; previous copy is $env_backup."
-                    break
-                    ;;
-            esac
-            printf 'Answer u or o.\n'
-        done
+        if [[ $assume_yes == true ]]; then
+            use_existing_env
+        else
+            while true; do
+                printf 'Existing .env found. Use it or overwrite it? [u/o]: '
+                IFS= read -r overwrite_choice <&9 || fail 'input ended while reading the .env choice'
+                case ${overwrite_choice,,} in
+                    ''|u|use)
+                        use_existing_env
+                        break
+                        ;;
+                    o|overwrite)
+                        env_backup=.env.backup.$(date +%Y%m%d%H%M%S).$$
+                        cp -p .env "$env_backup"
+                        chmod 600 "$env_backup"
+                        ask_database_mode
+                        collect_new_env "$database_mode" "$external_database_url"
+                        info "Wrote a new .env; previous copy is $env_backup."
+                        break
+                        ;;
+                esac
+                printf 'Answer u or o.\n'
+            done
+        fi
     else
+        if [[ $assume_yes == true ]]; then
+            printf 'Warning: --yes was passed but no .env file exists; creating one interactively.\n' >&2
+        fi
         ask_database_mode
         collect_new_env "$database_mode" "$external_database_url"
         info 'Wrote a new .env.'

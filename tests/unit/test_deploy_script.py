@@ -59,6 +59,7 @@ def run_deploy(
     input_text: str,
     running_services: str = "",
     compose_version: str = "2.24.5",
+    args: tuple[str, ...] = (),
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     docker_log, running_file = install_mock_commands(tmp_path, running_services, compose_version)
     env = os.environ.copy()
@@ -75,7 +76,7 @@ def run_deploy(
         }
     )
     result = subprocess.run(
-        [str(SCRIPT)],
+        [str(SCRIPT), *args],
         cwd=tmp_path,
         env=env,
         input=input_text,
@@ -250,3 +251,42 @@ def test_deploy_rejects_outdated_compose_version(tmp_path: Path) -> None:
     assert result.returncode == 1
     assert "Docker Compose v2.20.2 or newer is required, found v2.19.1" in result.stderr
     assert not any(command.startswith("pull ") for command in commands)
+def test_deploy_yes_uses_existing_env_without_asking(tmp_path: Path) -> None:
+    (tmp_path / ".env").write_text(existing_env())
+
+    # no input at all: if the question were still asked, the read would hit
+    # the end of input and the script would fail
+    result, commands = run_deploy(tmp_path, "", running_services="bot\nweb\n", args=("-y",))
+
+    assert result.returncode == 0, result.stderr
+    assert "Use it or overwrite" not in result.stdout
+    assert "Using existing .env." in result.stdout
+    assert "Start PostgreSQL" not in result.stderr
+    migrate_command = "compose --profile tls run --rm --no-deps migrate" + EMPTY_SHELL_VARS
+    assert migrate_command in commands
+
+
+def test_deploy_yes_long_form_also_skips_the_question(tmp_path: Path) -> None:
+    (tmp_path / ".env").write_text(existing_compose_env())
+
+    result, _commands = run_deploy(tmp_path, "", args=("--yes",))
+
+    assert result.returncode == 0, result.stderr
+    assert "Use it or overwrite" not in result.stdout
+    assert "Using existing .env." in result.stdout
+
+
+def test_deploy_yes_without_env_warns_and_creates_interactively(tmp_path: Path) -> None:
+    result, _commands = run_deploy(tmp_path, "\n" + new_env_input(), args=("--yes",))
+
+    assert result.returncode == 0, result.stderr
+    assert "Warning: --yes was passed but no .env file exists" in result.stderr
+    env_text = (tmp_path / ".env").read_text()
+    assert 'TELEGRAM_BOT_TOKEN="secret-token"' in env_text
+
+
+def test_deploy_rejects_unknown_argument(tmp_path: Path) -> None:
+    result, _commands = run_deploy(tmp_path, "", args=("--bogus",))
+
+    assert result.returncode == 1
+    assert "unknown argument: --bogus" in result.stderr
