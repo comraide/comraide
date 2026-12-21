@@ -19,6 +19,7 @@ export interface TranscriptMessage {
   channel_type: string;
   status: string;
   in_reply_to_id: number | null;
+  source_changed_at: string;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -52,8 +53,12 @@ export function fetchMessages(beforeId?: number): Promise<TranscriptMessage[]> {
   return request<TranscriptMessage[]>(`/api/messages${query}`);
 }
 
-export function fetchMessagesAfter(afterId: number): Promise<TranscriptMessage[]> {
-  return request<TranscriptMessage[]>(`/api/messages?after_id=${afterId}`);
+export function fetchMessagesAfter(
+  afterId: number,
+  changedSince: string,
+): Promise<TranscriptMessage[]> {
+  const watermark = changedSince === '' ? '' : `&changed_since=${encodeURIComponent(changedSince)}`;
+  return request<TranscriptMessage[]>(`/api/messages?after_id=${afterId}${watermark}`);
 }
 
 export function sendMessage(body: string): Promise<TranscriptMessage> {

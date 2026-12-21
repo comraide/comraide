@@ -149,6 +149,7 @@ class FakeSender:
         self.callback_answers: list[str] = []
         self.edits: list[tuple[int, str, object]] = []
         self.fail_next = False
+        self.fail_edits = False
         self._next_id = 10000
 
     async def send_message(
@@ -185,6 +186,8 @@ class FakeSender:
         text: str,
         keyboard: object = None,
     ) -> None:
+        if self.fail_edits:
+            raise DeliveryError("injected edit failure")
         self.edits.append((message_external_id, text, keyboard))
 
 

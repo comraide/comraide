@@ -721,6 +721,37 @@ async def test_transcript_after_id_polls_forward_oldest_first(
 
 
 @pytest.mark.asyncio
+async def test_transcript_watermark_returns_rows_rewritten_in_place(
+    client: TestClient,
+    fake_oidc: FakeOidcClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """An answer rewritten in place keeps its id, so forward polling must find
+    it through the source watermark — otherwise open clients never see it."""
+    ids = await seed_transcript(session_factory, count=3)
+    complete_sign_in(client, fake_oidc, 42)
+
+    rewritten = datetime(2026, 1, 2, 12, 0, tzinfo=UTC)
+    async with session_factory() as session:
+        await session.execute(
+            sql_update(MessageRow)
+            .where(MessageRow.id == ids[0])
+            .values(body="rewritten answer", source_changed_at=rewritten)
+        )
+        await session.commit()
+
+    rows = client.get(
+        f"/api/messages?after_id={ids[-1]}&changed_since=2026-01-01T12:00:00Z"
+    ).json()
+    assert [row["id"] for row in rows] == [ids[0]]
+    assert rows[0]["body"] == "rewritten answer"
+    assert rows[0]["source_changed_at"] is not None
+
+    # Without the watermark the same poll sees nothing, proving the dimension matters.
+    assert client.get(f"/api/messages?after_id={ids[-1]}").json() == []
+
+
+@pytest.mark.asyncio
 async def test_send_from_blocked_user_is_forbidden_and_unstored(
     client: TestClient,
     fake_oidc: FakeOidcClient,

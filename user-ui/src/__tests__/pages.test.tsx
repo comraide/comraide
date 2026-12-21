@@ -87,6 +87,7 @@ describe('MessengerPage', () => {
               channel_type: 'telegram',
               status: 'ignored',
               in_reply_to_id: 1,
+              source_changed_at: '2026-01-01T12:01:00Z',
             },
             {
               id: 1,
@@ -96,6 +97,7 @@ describe('MessengerPage', () => {
               channel_type: 'telegram',
               status: 'ready',
               in_reply_to_id: null,
+              source_changed_at: '2026-01-01T12:00:00Z',
             },
           ]),
         );
@@ -158,6 +160,7 @@ function transcriptFixture() {
       channel_type: 'telegram',
       status: 'ignored',
       in_reply_to_id: 1,
+      source_changed_at: '2026-01-01T12:01:00Z',
     },
     {
       id: 1,
@@ -167,6 +170,7 @@ function transcriptFixture() {
       channel_type: 'telegram',
       status: 'ready',
       in_reply_to_id: null,
+      source_changed_at: '2026-01-01T12:00:00Z',
     },
   ];
 }
@@ -216,6 +220,7 @@ describe('MessengerPage composing', () => {
             channel_type: 'web',
             status: 'pending',
             in_reply_to_id: null,
+            source_changed_at: '2026-01-01T12:02:00Z',
           },
           201,
         );
@@ -250,6 +255,7 @@ describe('MessengerPage composing', () => {
           channel_type: 'telegram',
           status: 'pending',
           in_reply_to_id: null,
+          source_changed_at: '2026-01-01T12:05:00Z',
         });
       }
       return null;
@@ -305,5 +311,47 @@ describe('MessengerPage composing', () => {
     fireEvent.click(screen.getByRole('button', { name: /^cancel$/i }));
 
     expect(screen.getByText('I made a workout')).toBeInTheDocument();
+  });
+});
+
+describe('MessengerPage polling merge', () => {
+  it('merges a rewritten answer over its stale copy instead of duplicating it', async () => {
+    vi.useFakeTimers();
+    try {
+      mockTranscriptApi((url) => {
+        if (url.startsWith('/api/messages?after_id=')) {
+          // The answer row was rewritten in place: same id, newer watermark.
+          return jsonResponse([
+            {
+              id: 2,
+              direction: 'outbound',
+              body: 'Updated: workout, 90 min',
+              sent_at: '2026-01-01T12:01:00Z',
+              channel_type: 'telegram',
+              status: 'ignored',
+              in_reply_to_id: 1,
+              source_changed_at: '2026-01-01T12:10:00Z',
+            },
+          ]);
+        }
+        return null;
+      });
+
+      renderMessenger();
+      await vi.waitFor(() => expect(screen.getByText('Noted in your journal.')).toBeInTheDocument());
+
+      await vi.advanceTimersByTimeAsync(4000);
+
+      await vi.waitFor(() => expect(screen.getByText('Updated: workout, 90 min')).toBeInTheDocument());
+      expect(screen.queryByText('Noted in your journal.')).not.toBeInTheDocument();
+
+      const pollUrls = vi
+        .spyOn(globalThis, 'fetch')
+        .mock.calls.map((call) => String(call[0]))
+        .filter((url) => url.includes('after_id='));
+      expect(pollUrls[0]).toContain('changed_since=');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

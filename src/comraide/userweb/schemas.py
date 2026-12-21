@@ -21,6 +21,7 @@ class TranscriptMessageOut(BaseModel):
     channel_type: str
     status: str
     in_reply_to_id: int | None
+    source_changed_at: datetime
 
 
 class MessageIn(BaseModel):

@@ -61,6 +61,7 @@ class TranscriptMessage:
     status: str
     channel_type: str
     in_reply_to_id: int | None
+    source_changed_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)

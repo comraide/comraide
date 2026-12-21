@@ -3,8 +3,10 @@
 Web users read their transcript from the database, so delivering to a web
 channel requires no external side effect at all: the adapter mints the
 channel-local message key and lets the transcript recording that follows be
-the delivery itself. Interactive idioms (button answers, message edits) do
-not exist on web channels yet and fail loudly rather than silently vanishing.
+the delivery itself. Message edits are equally database-backed: the transcript
+rewrite performed by the application layer is the entire visible effect, so
+the adapter's edit operation is a deliberate no-op. Button answers do not
+exist on web channels yet and fail loudly rather than silently vanishing.
 """
 
 from datetime import UTC, datetime
@@ -56,4 +58,7 @@ class WebSender:
         text: str,
         keyboard: KeyboardRows | None = None,
     ) -> None:
-        raise DeliveryError("web channels have no interactive idioms")
+        # Web delivery is the transcript row itself: the application layer's
+        # rewrite of that row is the whole edit, so nothing is left to do here.
+        if channel_type != ChannelType.WEB:
+            raise DeliveryError(f"web delivery cannot address channel type {channel_type}")

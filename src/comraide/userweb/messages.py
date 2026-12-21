@@ -1,6 +1,7 @@
 """Transcript endpoints of the user-facing journal interface."""
 
 from datetime import UTC, datetime
+from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
 
@@ -16,6 +17,8 @@ TRANSCRIPT_BATCH_SIZE = 30
 
 
 def _transcript_out(row: TranscriptMessage) -> TranscriptMessageOut:
+    if row.source_changed_at is None:
+        raise ValueError("transcript rows must carry the source watermark")
     return TranscriptMessageOut(
         id=row.id,
         direction=row.direction,
@@ -24,6 +27,7 @@ def _transcript_out(row: TranscriptMessage) -> TranscriptMessageOut:
         channel_type=row.channel_type,
         status=row.status,
         in_reply_to_id=row.in_reply_to_id,
+        source_changed_at=row.source_changed_at,
     )
 
 
@@ -33,15 +37,19 @@ async def list_messages(
     state: StateDep,
     before_id: int | None = Query(default=None),
     after_id: int | None = Query(default=None),
+    changed_since: Annotated[datetime | None, Query()] = None,
 ) -> list[TranscriptMessageOut]:
     # before_id pages backwards through history (newest first); after_id polls
     # forward for rows newer than the cursor (oldest first) so a live client
-    # picks up system answers and activity from other channels.
+    # picks up system answers and activity from other channels. changed_since
+    # carries the client's newest seen source watermark so rows rewritten in
+    # place (edited messages, updated answers) re-appear and are merged.
     async with state.uow_factory() as uow:
         if after_id is not None:
             rows = await uow.reporting.transcript_after(
                 user_id=user_id,
                 after_id=after_id,
+                changed_since=changed_since,
                 limit=TRANSCRIPT_BATCH_SIZE,
             )
         else:
@@ -98,6 +106,7 @@ async def send_message(
         # Commands journal as ignored; free text waits for extraction.
         status="ignored" if result.is_command else "pending",
         in_reply_to_id=None,
+        source_changed_at=now,
     )
 
 
@@ -154,6 +163,7 @@ async def edit_message(
         channel_type=owned.channel_type.value,
         status=row_status,
         in_reply_to_id=None,
+        source_changed_at=now,
     )
 
 

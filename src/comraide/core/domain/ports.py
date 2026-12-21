@@ -12,6 +12,7 @@ from typing import Protocol
 from comraide.core.domain.channels import ChannelType
 from comraide.core.domain.extraction import ExtractionInput, ExtractionResult
 from comraide.core.domain.journal import (
+    AnswerReference,
     EventInput,
     InboundObservation,
     InboundUpsertResult,
@@ -119,6 +120,14 @@ class JournalRepository(Protocol):
     ) -> bool: ...
 
     async def record_outbound(self, observation: OutboundObservation) -> None: ...
+
+    async def latest_answer_for(self, *, message_id: int) -> AnswerReference | None:
+        """The most recent outbound answer linked to one inbound message, or None."""
+        ...
+
+    async def update_outbound_body(self, *, message_id: int, body: str) -> None:
+        """Rewrite one outbound row's body in place after a channel-side edit."""
+        ...
 
     async def allocate_external_id(self) -> int:
         """Mint one channel-local message key for channels without an external authority."""
@@ -289,9 +298,10 @@ class ReportingRepository(Protocol):
         *,
         user_id: int,
         after_id: int,
+        changed_since: datetime | None,
         limit: int,
     ) -> list[TranscriptMessage]:
-        """Transcript rows newer than the cursor, oldest first, across channels."""
+        """Rows newer than the id cursor or changed after the watermark, oldest first."""
         ...
 
 

@@ -9,7 +9,7 @@ onto Telegram callback queries and message edits.
 from datetime import UTC
 
 from aiogram import Bot
-from aiogram.exceptions import TelegramAPIError
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from comraide.core.domain.channels import ChannelType
@@ -81,6 +81,12 @@ class AiogramTelegramSender:
                 text=text,
                 reply_markup=_aiogram_markup(keyboard) if keyboard is not None else None,
             )
+        except TelegramBadRequest as exc:
+            if "message is not modified" in str(exc).lower():
+                # Reprocessing can reproduce the identical confirmation; the
+                # desired end state already holds, so the edit is a success.
+                return
+            raise DeliveryError("telegram_message_edit_failed") from exc
         except TelegramAPIError as exc:
             raise DeliveryError("telegram_message_edit_failed") from exc
 

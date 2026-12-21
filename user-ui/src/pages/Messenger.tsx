@@ -128,12 +128,17 @@ export function MessengerPage() {
   const scrollRef = useRef<HTMLElement>(null);
   const initialScrollDone = useRef(false);
   const prependHeight = useRef<number | null>(null);
-  // The poll cursor must track the newest row id even between renders.
+  // The poll cursors must track the newest row id and source watermark even
+  // between renders.
   const newestIdRef = useRef(0);
+  const watermarkRef = useRef('');
 
   const trackNewest = useCallback((rows: TranscriptMessage[]) => {
     for (const row of rows) {
       newestIdRef.current = Math.max(newestIdRef.current, row.id);
+      if (row.source_changed_at > watermarkRef.current) {
+        watermarkRef.current = row.source_changed_at;
+      }
     }
   }, []);
 
@@ -153,20 +158,33 @@ export function MessengerPage() {
   }, [loadInitial]);
 
   // Live polling: system answers and activity written through other channels
-  // arrive as rows newer than the cursor; edited or deleted rows are applied
+  // arrive as rows newer than the id cursor, while rows rewritten in place
+  // (updated answers, edits from other channels) re-arrive through the source
+  // watermark and are merged over their stale copies. Deleted rows are applied
   // locally by the action that caused them.
   useEffect(() => {
     const timer = window.setInterval(() => {
       void (async () => {
         try {
-          const fresh = await fetchMessagesAfter(newestIdRef.current);
+          const fresh = await fetchMessagesAfter(newestIdRef.current, watermarkRef.current);
           if (fresh.length === 0) {
             return;
           }
           trackNewest(fresh);
           setMessages((current) => {
-            const known = new Set(current.map((row) => row.id));
-            return [...current, ...fresh.filter((row) => !known.has(row.id))];
+            const indexById = new Map(current.map((row, index) => [row.id, index]));
+            const merged = [...current];
+            for (const row of fresh) {
+              const position = indexById.get(row.id);
+              if (position === undefined) {
+                // New rows arrive oldest first and belong at the end, in order.
+                indexById.set(row.id, merged.length);
+                merged.push(row);
+              } else if (row.source_changed_at !== merged[position].source_changed_at) {
+                merged[position] = row;
+              }
+            }
+            return merged;
           });
         } catch {
           // A failed poll retries on the next tick; the transcript stays as is.
@@ -281,8 +299,8 @@ export function MessengerPage() {
     user && (user.first_name ?? user.username ?? `#${user.id}`);
 
   return (
-    <div className="flex min-h-screen flex-col bg-slate-950">
-      <header className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
+    <div className="flex h-dvh flex-col overflow-hidden bg-slate-950">
+      <header className="flex shrink-0 items-center justify-between border-b border-slate-800 px-4 py-3">
         <div className="flex items-center gap-2">
           <img src="/logo.png" alt="" className="h-7 w-7" />
           <h1 className="text-lg font-semibold text-slate-100">{t('webui.app_title')}</h1>
@@ -300,7 +318,7 @@ export function MessengerPage() {
       </header>
       <main
         ref={scrollRef}
-        className="mx-auto flex w-full max-w-2xl flex-1 flex-col overflow-y-auto px-4 py-6"
+        className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col overflow-y-auto px-4 py-6"
       >
         {loading && <p className="text-center text-sm text-slate-500">{t('webui.loading')}</p>}
         {!loading && messages.length === 0 && (
@@ -379,7 +397,7 @@ export function MessengerPage() {
         </div>
         <div ref={bottomRef} />
       </main>
-      <footer className="border-t border-slate-800 px-4 py-3">
+      <footer className="shrink-0 border-t border-slate-800 px-4 py-3">
         <form
           onSubmit={(event) => {
             event.preventDefault();

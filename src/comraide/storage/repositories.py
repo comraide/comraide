@@ -7,11 +7,11 @@ SqlUnitOfWork scopes one atomic operation.
 
 import functools
 from collections.abc import Callable, Coroutine
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import ParamSpec, TypeVar
 
-from sqlalchemy import ColumnElement, Row, Select, delete, func, select, text, update
+from sqlalchemy import ColumnElement, Row, Select, delete, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from comraide.core.domain.channels import ChannelType
 from comraide.core.domain.dates import ensure_aware_utc
 from comraide.core.domain.journal import (
+    AnswerReference,
     Direction,
     EventInput,
     InboundObservation,
@@ -638,6 +639,52 @@ async def record_outbound(session: AsyncSession, observation: OutboundObservatio
     )
 
 
+async def latest_answer_for(
+    session: AsyncSession,
+    *,
+    message_id: int,
+) -> AnswerReference | None:
+    """The most recent outbound answer linked to one inbound message, or None."""
+    result = await session.execute(
+        select(MessageRow)
+        .where(
+            MessageRow.in_reply_to_id == message_id,
+            MessageRow.direction == Direction.OUTBOUND.value,
+        )
+        .order_by(MessageRow.id.desc())
+        .limit(1)
+    )
+    row = result.scalar_one_or_none()
+    if row is None:
+        return None
+    return AnswerReference(
+        message_id=row.id,
+        message_external_id=row.external_id,
+        body=row.body,
+    )
+
+
+async def update_outbound_body(
+    session: AsyncSession,
+    *,
+    message_id: int,
+    body: str,
+) -> None:
+    """Rewrite one outbound row's body in place after a channel-side edit.
+
+    The source watermark advances with the rewrite: forward polling keys on it
+    to propagate in-place answer updates to open web clients.
+    """
+    await session.execute(
+        update(MessageRow)
+        .where(
+            MessageRow.id == message_id,
+            MessageRow.direction == Direction.OUTBOUND.value,
+        )
+        .values(body=body, source_changed_at=datetime.now(UTC))
+    )
+
+
 async def distinct_tags_since(
     session: AsyncSession,
     *,
@@ -894,6 +941,7 @@ async def transcript_batch(
             status=message.status,
             channel_type=channel_type,
             in_reply_to_id=message.in_reply_to_id,
+            source_changed_at=ensure_aware_utc(message.source_changed_at),
         )
         for message, channel_type in rows
     ]
@@ -904,12 +952,19 @@ async def transcript_after(
     *,
     user_id: int,
     after_id: int,
+    changed_since: datetime | None,
     limit: int,
 ) -> list[TranscriptMessage]:
+    conditions = [MessageRow.id > after_id]
+    if changed_since is not None:
+        # Rows rewritten in place keep their id, so forward polling additionally
+        # keys on the source watermark: anything changed after the client's last
+        # seen watermark arrives again and the client merges it over its copy.
+        conditions.append(MessageRow.source_changed_at > changed_since)
     rows = await session.execute(
         select(MessageRow, ChannelRow.type)
         .join(ChannelRow, ChannelRow.id == MessageRow.channel_id)
-        .where(ChannelRow.user_id == user_id, MessageRow.id > after_id)
+        .where(ChannelRow.user_id == user_id, or_(*conditions))
         .order_by(MessageRow.id)
         .limit(limit)
     )
@@ -922,6 +977,7 @@ async def transcript_after(
             status=message.status,
             channel_type=channel_type,
             in_reply_to_id=message.in_reply_to_id,
+            source_changed_at=ensure_aware_utc(message.source_changed_at),
         )
         for message, channel_type in rows
     ]
@@ -1271,6 +1327,14 @@ class SqlJournalRepository:
         await record_outbound(self._session, observation)
 
     @_translates_persistence_errors
+    async def latest_answer_for(self, *, message_id: int) -> AnswerReference | None:
+        return await latest_answer_for(self._session, message_id=message_id)
+
+    @_translates_persistence_errors
+    async def update_outbound_body(self, *, message_id: int, body: str) -> None:
+        await update_outbound_body(self._session, message_id=message_id, body=body)
+
+    @_translates_persistence_errors
     async def allocate_external_id(self) -> int:
         return await allocate_external_id(self._session)
 
@@ -1512,12 +1576,14 @@ class SqlReportingRepository:
         *,
         user_id: int,
         after_id: int,
+        changed_since: datetime | None,
         limit: int,
     ) -> list[TranscriptMessage]:
         return await transcript_after(
             self._session,
             user_id=user_id,
             after_id=after_id,
+            changed_since=changed_since,
             limit=limit,
         )
 

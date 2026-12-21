@@ -134,6 +134,15 @@ class OwnedInboundMessage:
 
 
 @dataclass(frozen=True, slots=True)
+class AnswerReference:
+    """The pipeline's delivered answer to one source message, keyed for editing."""
+
+    message_id: int
+    message_external_id: int
+    body: str
+
+
+@dataclass(frozen=True, slots=True)
 class PendingMessage:
     message_id: int
     user_id: int

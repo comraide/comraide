@@ -192,7 +192,7 @@ class PendingProcessor:
                     await uow.rollback()
                     return
                 await uow.commit()
-            await self._replies.send_and_record(
+            await self._replies.deliver_answer(
                 channel_type=pending.channel_type,
                 channel_external_id=pending.channel_external_id,
                 user_id=pending.user_id,
@@ -283,7 +283,7 @@ class PendingProcessor:
                 user_id=pending.user_id,
                 open_since=open_since,
             )
-        await self._replies.send_and_record(
+        await self._replies.deliver_answer(
             channel_type=pending.channel_type,
             channel_external_id=pending.channel_external_id,
             user_id=pending.user_id,
