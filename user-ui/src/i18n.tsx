@@ -7,6 +7,7 @@ export const FALLBACK_STRINGS: Record<string, string> = {
   'webui.sign_in_with_telegram': 'Sign in with Telegram',
   'webui.sign_out': 'Sign out',
   'webui.empty_transcript': 'No messages yet. Write your first journal entry below.',
+  'webui.load_more': 'Load more messages',
   'webui.load_older': 'Load older messages',
   'webui.loading': 'Loading…',
   'webui.sign_in_failed': 'Sign-in failed. Please try again.',

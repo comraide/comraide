@@ -309,6 +309,16 @@ class ReportingRepository(Protocol):
         """Rows newer than the id cursor or changed after the watermark, oldest first."""
         ...
 
+    async def transcript_around(
+        self,
+        *,
+        user_id: int,
+        message_id: int,
+        radius: int,
+    ) -> list[TranscriptMessage] | None:
+        """The target row with radius neighbors on each side; None when foreign or absent."""
+        ...
+
 
 class AdminRepository(Protocol):
     """Persistence port for web admin accounts."""

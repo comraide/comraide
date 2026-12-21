@@ -13,6 +13,11 @@ class UserOut(BaseModel):
     locale: str
 
 
+class ReminderSourceOut(BaseModel):
+    id: int
+    body: str
+
+
 class TranscriptMessageOut(BaseModel):
     id: int
     direction: str
@@ -22,6 +27,7 @@ class TranscriptMessageOut(BaseModel):
     status: str
     in_reply_to_id: int | None
     source_changed_at: datetime
+    reminder_source: ReminderSourceOut | None = None
 
 
 class MessageIn(BaseModel):

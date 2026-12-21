@@ -5,6 +5,7 @@ from decimal import Decimal
 
 from sqlalchemy import ColumnElement, Row, Select, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from comraide.core.domain.dates import ensure_aware_utc
 from comraide.core.domain.journal import (
@@ -14,6 +15,7 @@ from comraide.core.domain.journal import (
 from comraide.core.domain.reporting import (
     KeySum,
     ListedEvent,
+    ReminderSource,
     StatsSummary,
     StoredEvent,
     TranscriptEntry,
@@ -24,6 +26,7 @@ from comraide.storage.models import (
     ChannelRow,
     EventRow,
     MessageRow,
+    ReminderRow,
     UserRow,
 )
 from comraide.storage.repositories._shared import _translates_persistence_errors
@@ -236,6 +239,41 @@ async def transcript_page(
     return entries, total
 
 
+SourceMessageRow = aliased(MessageRow)
+
+
+def _transcript_select() -> Select[tuple[MessageRow, str, int, str]]:
+    # Notification rows reference their reminder; the second join reaches the
+    # message that created it, so the client can render the reply excerpt
+    # without having the source loaded.
+    return (
+        select(MessageRow, ChannelRow.type, ReminderRow.message_id, SourceMessageRow.body)
+        .join(ChannelRow, ChannelRow.id == MessageRow.channel_id)
+        .outerjoin(ReminderRow, ReminderRow.id == MessageRow.reminder_id)
+        .outerjoin(SourceMessageRow, SourceMessageRow.id == ReminderRow.message_id)
+    )
+
+
+def _to_transcript_message(
+    row: Row[tuple[MessageRow, str, int, str]],
+) -> TranscriptMessage:
+    message, channel_type, source_id, source_body = row._tuple()
+    source = None
+    if source_id is not None and source_body is not None:
+        source = ReminderSource(id=source_id, body=source_body)
+    return TranscriptMessage(
+        id=message.id,
+        direction=message.direction,
+        body=message.body,
+        sent_at=ensure_aware_utc(message.sent_at),
+        status=message.status,
+        channel_type=channel_type,
+        in_reply_to_id=message.in_reply_to_id,
+        source_changed_at=ensure_aware_utc(message.source_changed_at),
+        reminder_source=source,
+    )
+
+
 async def transcript_batch(
     session: AsyncSession,
     *,
@@ -247,25 +285,12 @@ async def transcript_batch(
     if before_id is not None:
         conditions.append(MessageRow.id < before_id)
     rows = await session.execute(
-        select(MessageRow, ChannelRow.type)
-        .join(ChannelRow, ChannelRow.id == MessageRow.channel_id)
+        _transcript_select()
         .where(*conditions)
         .order_by(MessageRow.id.desc())
         .limit(limit)
     )
-    return [
-        TranscriptMessage(
-            id=message.id,
-            direction=message.direction,
-            body=message.body,
-            sent_at=ensure_aware_utc(message.sent_at),
-            status=message.status,
-            channel_type=channel_type,
-            in_reply_to_id=message.in_reply_to_id,
-            source_changed_at=ensure_aware_utc(message.source_changed_at),
-        )
-        for message, channel_type in rows
-    ]
+    return [_to_transcript_message(row) for row in rows]
 
 
 async def transcript_after(
@@ -283,25 +308,48 @@ async def transcript_after(
         # seen watermark arrives again and the client merges it over its copy.
         conditions.append(MessageRow.source_changed_at > changed_since)
     rows = await session.execute(
-        select(MessageRow, ChannelRow.type)
-        .join(ChannelRow, ChannelRow.id == MessageRow.channel_id)
+        _transcript_select()
         .where(ChannelRow.user_id == user_id, or_(*conditions))
         .order_by(MessageRow.id)
         .limit(limit)
     )
-    return [
-        TranscriptMessage(
-            id=message.id,
-            direction=message.direction,
-            body=message.body,
-            sent_at=ensure_aware_utc(message.sent_at),
-            status=message.status,
-            channel_type=channel_type,
-            in_reply_to_id=message.in_reply_to_id,
-            source_changed_at=ensure_aware_utc(message.source_changed_at),
-        )
-        for message, channel_type in rows
-    ]
+    return [_to_transcript_message(row) for row in rows]
+
+
+async def transcript_around(
+    session: AsyncSession,
+    *,
+    user_id: int,
+    message_id: int,
+    radius: int,
+) -> list[TranscriptMessage] | None:
+    """The target row with up to radius neighbors on each side, oldest first.
+
+    None when the target does not belong to the user's transcript, so callers
+    can answer 404 rather than a misleading window of unrelated neighbors.
+    """
+    owned = await session.scalar(
+        select(MessageRow.id)
+        .join(ChannelRow, ChannelRow.id == MessageRow.channel_id)
+        .where(ChannelRow.user_id == user_id, MessageRow.id == message_id)
+    )
+    if owned is None:
+        return None
+    before = await session.execute(
+        _transcript_select()
+        .where(ChannelRow.user_id == user_id, MessageRow.id < message_id)
+        .order_by(MessageRow.id.desc())
+        .limit(radius)
+    )
+    after = await session.execute(
+        _transcript_select()
+        .where(ChannelRow.user_id == user_id, MessageRow.id >= message_id)
+        .order_by(MessageRow.id)
+        .limit(radius + 1)
+    )
+    before_rows = [_to_transcript_message(row) for row in before]
+    after_rows = [_to_transcript_message(row) for row in after]
+    return list(reversed(before_rows)) + after_rows
 
 
 async def user_exists(session: AsyncSession, *, user_id: int) -> bool:
@@ -400,4 +448,19 @@ class SqlReportingRepository:
             after_id=after_id,
             changed_since=changed_since,
             limit=limit,
+        )
+
+    @_translates_persistence_errors
+    async def transcript_around(
+        self,
+        *,
+        user_id: int,
+        message_id: int,
+        radius: int,
+    ) -> list[TranscriptMessage] | None:
+        return await transcript_around(
+            self._session,
+            user_id=user_id,
+            message_id=message_id,
+            radius=radius,
         )

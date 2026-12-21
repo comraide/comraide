@@ -31,6 +31,14 @@ function TrashIcon() {
   );
 }
 
+function ReplyIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className="h-6 w-6 shrink-0" aria-hidden="true">
+      <path d="M10 9V5l-7 7 7 7v-4.1c5 0 8.5 1.6 11 5.1-1-5-4-10-11-11z" />
+    </svg>
+  );
+}
+
 function Spinner() {
   return (
     <div
@@ -122,6 +130,7 @@ export interface MessageBubbleProps {
   onDeleteRequest: () => void;
   onDeleteConfirm: () => void;
   onDeleteCancel: () => void;
+  onReplyClick: (sourceId: number) => void;
 }
 
 function reducedMotion(): boolean {
@@ -188,13 +197,33 @@ export function MessageBubble(props: MessageBubbleProps) {
   }, [merged]);
 
   if (!inbound) {
-    // Non-direct outbound rows (reminder notifications, standalone answers
-    // whose origin is not loaded) render as plain bubbles with a timestamp.
+    // Non-direct outbound rows render as plain bubbles with a timestamp. A
+    // reminder notification additionally carries the excerpt of the message
+    // that scheduled it, stuck to the top of the bubble in a darker shade of
+    // the green user-message tint, clickable to jump to the source.
+    const source = message.reminder_source;
     return (
-      <div className="group relative max-w-[80%] self-start rounded-2xl bg-slate-800 px-4 py-2 text-slate-200">
+      <div
+        data-message-id={message.id}
+        className="group relative max-w-[80%] self-start rounded-2xl bg-slate-800 px-4 py-2 text-slate-200"
+      >
         <span className="absolute top-1.5 right-3 text-[10px] text-slate-400">
           {formatInstant(message.sent_at, locale)}
         </span>
+        {source !== null && (
+          <button
+            type="button"
+            data-testid="reminder-reply-row"
+            onClick={(event) => {
+              event.stopPropagation();
+              props.onReplyClick(source.id);
+            }}
+            className="-mx-4 -mt-2 mb-1.5 flex items-center gap-2 rounded-t-2xl bg-emerald-950/80 py-1.5 pr-10 pl-3 text-left text-emerald-100/90 hover:bg-emerald-900/80"
+          >
+            <ReplyIcon />
+            <span className="line-clamp-2 text-xs">{source.body}</span>
+          </button>
+        )}
         <p className="pr-10 whitespace-pre-wrap text-sm">{message.body}</p>
       </div>
     );
@@ -237,6 +266,7 @@ export function MessageBubble(props: MessageBubbleProps) {
   return (
     <div
       ref={rowRef}
+      data-message-id={message.id}
       className={`group flex items-stretch self-end ${merged ? 'w-full' : 'max-w-[80%]'}`}
     >
       <div onClick={props.onToggleActive} className="flex min-w-0 flex-1 flex-col">

@@ -335,6 +335,9 @@ msgstr "No messages yet. Write your first journal entry below."
 msgid "webui.load_older"
 msgstr "Load older messages"
 
+msgid "webui.load_more"
+msgstr "Load more messages"
+
 msgid "webui.loading"
 msgstr "Loading…"
 

@@ -11,6 +11,11 @@ export interface UserInfo {
   locale: string;
 }
 
+export interface ReminderSource {
+  id: number;
+  body: string;
+}
+
 export interface TranscriptMessage {
   id: number;
   direction: string;
@@ -20,6 +25,7 @@ export interface TranscriptMessage {
   status: string;
   in_reply_to_id: number | null;
   source_changed_at: string;
+  reminder_source: ReminderSource | null;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -99,4 +105,8 @@ export function finishOngoing(): Promise<{ finished: boolean }> {
   return request<{ finished: boolean }>('/api/events/ongoing/finish', {
     method: 'POST',
   });
+}
+
+export function fetchMessagesAround(messageId: number): Promise<TranscriptMessage[]> {
+  return request<TranscriptMessage[]>(`/api/messages/around/${messageId}`);
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { fetchMessages, fetchMessagesAfter } from './api';
+import { fetchMessages, fetchMessagesAfter, fetchMessagesAround } from './api';
 import type { TranscriptMessage } from './api';
 
 const TRANSCRIPT_PAGE_SIZE = 30;
@@ -9,24 +9,55 @@ export interface Transcript {
   messages: TranscriptMessage[];
   loading: boolean;
   hasMore: boolean;
+  gapsBefore: ReadonlySet<number>;
+  gapsAfter: ReadonlySet<number>;
   loadOlder: (beforeId: number) => Promise<void>;
+  loadAround: (messageId: number) => Promise<void>;
+  loadGapBefore: (messageId: number) => Promise<void>;
+  loadGapAfter: (messageId: number) => Promise<void>;
   trackSent: (row: TranscriptMessage) => void;
   applyEdit: (row: TranscriptMessage) => void;
   removeWithAnswers: (messageId: number) => void;
 }
 
-// Transcript list state with live polling. Rows arrive through two cursors:
-// system answers and cross-channel activity come as rows newer than the id
-// cursor, while rows rewritten in place (updated answers, edits from other
-// channels) re-arrive through the source watermark and are merged over their
-// stale copies. Deleted rows are applied locally by the action that caused
-// them. The cursors live in refs so polling never goes stale between renders.
+// Rows keyed by id and ordered by it: the identity column is the chronological
+// order across channels. Incoming rows overwrite stale copies only when their
+// source watermark moved, so an older snapshot never rewrites a newer one.
+function mergeRows(
+  current: TranscriptMessage[],
+  incoming: TranscriptMessage[],
+): TranscriptMessage[] {
+  const byId = new Map(current.map((row) => [row.id, row]));
+  for (const row of incoming) {
+    const existing = byId.get(row.id);
+    if (existing === undefined || existing.source_changed_at !== row.source_changed_at) {
+      byId.set(row.id, row);
+    }
+  }
+  return [...byId.values()].sort((a, b) => a.id - b.id);
+}
+
+// Transcript list state with live polling and disconnected-island splicing.
+// Rows arrive through two cursors: system answers and cross-channel activity
+// come as rows newer than the id cursor, while rows rewritten in place (updated
+// answers, edits from other channels) re-arrive through the source watermark
+// and are merged over their stale copies. Jumping to a reply reference far
+// outside the loaded window splices an island into the middle; the seam
+// positions are tracked in gapsBefore/gapsAfter so the interface can offer
+// directional load-more buttons, and overlaps close the seams they connect.
 export function useTranscript(): Transcript {
   const [messages, setMessages] = useState<TranscriptMessage[]>([]);
   const [loading, setLoading] = useState(true);
   const [hasMore, setHasMore] = useState(false);
+  const [gapsBefore, setGapsBefore] = useState<ReadonlySet<number>>(new Set());
+  const [gapsAfter, setGapsAfter] = useState<ReadonlySet<number>>(new Set());
   const newestIdRef = useRef(0);
   const watermarkRef = useRef('');
+  const messagesRef = useRef<TranscriptMessage[]>([]);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
 
   const trackNewest = useCallback((rows: TranscriptMessage[]) => {
     for (const row of rows) {
@@ -59,21 +90,7 @@ export function useTranscript(): Transcript {
             return;
           }
           trackNewest(fresh);
-          setMessages((current) => {
-            const indexById = new Map(current.map((row, index) => [row.id, index]));
-            const merged = [...current];
-            for (const row of fresh) {
-              const position = indexById.get(row.id);
-              if (position === undefined) {
-                // New rows arrive oldest first and belong at the end, in order.
-                indexById.set(row.id, merged.length);
-                merged.push(row);
-              } else if (row.source_changed_at !== merged[position].source_changed_at) {
-                merged[position] = row;
-              }
-            }
-            return merged;
-          });
+          setMessages((current) => mergeRows(current, fresh));
         } catch {
           // A failed poll retries on the next tick; the transcript stays as is.
         }
@@ -84,11 +101,88 @@ export function useTranscript(): Transcript {
 
   const loadOlder = useCallback(async (beforeId: number) => {
     const batch = await fetchMessages(beforeId);
-    setMessages((current) => [...[...batch].reverse(), ...current]);
+    setMessages((current) => mergeRows(current, [...batch].reverse()));
     if (batch.length < TRANSCRIPT_PAGE_SIZE) {
       setHasMore(false);
     }
   }, []);
+
+  const loadAround = useCallback(
+    async (messageId: number) => {
+      const chunk = await fetchMessagesAround(messageId);
+      if (chunk.length === 0) {
+        return;
+      }
+      trackNewest(chunk);
+      // Collision rule: the island endpoints already being loaded means the
+      // parts of the history connect on that side, so no seam button appears
+      // there; overlaps inside the merged range lose their seam markers
+      // because they no longer sit on a boundary.
+      const existingIds = new Set(messagesRef.current.map((row) => row.id));
+      const first = chunk[0];
+      const last = chunk[chunk.length - 1];
+      const firstCollision = existingIds.has(first.id);
+      const lastCollision = existingIds.has(last.id);
+      setMessages((current) => mergeRows(current, chunk));
+      setGapsBefore((current) => {
+        const next = new Set([...current].filter((id) => id < first.id || id > last.id));
+        if (!firstCollision) {
+          next.add(first.id);
+        }
+        return next;
+      });
+      setGapsAfter((current) => {
+        const next = new Set([...current].filter((id) => id < first.id || id > last.id));
+        if (!lastCollision) {
+          next.add(last.id);
+        }
+        return next;
+      });
+    },
+    [trackNewest],
+  );
+
+  const loadGapBefore = useCallback(async (messageId: number) => {
+    // Rows immediately older than the seam extend the island contiguously by
+    // construction. The seam closes when they overlap the next-older part or
+    // when the short batch proves the start of the history; otherwise it
+    // travels up to the batch's oldest row.
+    const batch = await fetchMessages(messageId);
+    const rows = [...batch].reverse();
+    if (rows.length > 0) {
+      trackNewest(rows);
+      setMessages((current) => mergeRows(current, rows));
+    }
+    setGapsBefore((current) => {
+      const next = new Set(current);
+      next.delete(messageId);
+      const existingIds = new Set(messagesRef.current.map((row) => row.id));
+      const overlaps = rows.some((row) => existingIds.has(row.id) && row.id < messageId);
+      if (!overlaps && rows.length === TRANSCRIPT_PAGE_SIZE && rows.length > 0) {
+        next.add(rows[0].id);
+      }
+      return next;
+    });
+  }, [trackNewest]);
+
+  const loadGapAfter = useCallback(async (messageId: number) => {
+    const rows = await fetchMessagesAfter(messageId, '');
+    const fresh = rows.filter((row) => row.id > messageId);
+    if (fresh.length > 0) {
+      trackNewest(fresh);
+      setMessages((current) => mergeRows(current, fresh));
+    }
+    setGapsAfter((current) => {
+      const next = new Set(current);
+      next.delete(messageId);
+      const existingIds = new Set(messagesRef.current.map((row) => row.id));
+      const overlaps = fresh.some((row) => existingIds.has(row.id) && row.id > messageId);
+      if (!overlaps && fresh.length === TRANSCRIPT_PAGE_SIZE) {
+        next.add(fresh[fresh.length - 1].id);
+      }
+      return next;
+    });
+  }, [trackNewest]);
 
   const trackSent = useCallback((row: TranscriptMessage) => {
     newestIdRef.current = Math.max(newestIdRef.current, row.id);
@@ -113,5 +207,18 @@ export function useTranscript(): Transcript {
     );
   }, []);
 
-  return { messages, loading, hasMore, loadOlder, trackSent, applyEdit, removeWithAnswers };
+  return {
+    messages,
+    loading,
+    hasMore,
+    gapsBefore,
+    gapsAfter,
+    loadOlder,
+    loadAround,
+    loadGapBefore,
+    loadGapAfter,
+    trackSent,
+    applyEdit,
+    removeWithAnswers,
+  };
 }

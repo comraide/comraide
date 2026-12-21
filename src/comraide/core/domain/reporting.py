@@ -51,6 +51,19 @@ class StoredEvent:
 
 
 @dataclass(frozen=True, slots=True)
+class ReminderSource:
+    """The message whose reminder a notification row delivers.
+
+    The body travels with the transcript row so the client can render the
+    reply excerpt even while the source message itself is outside the loaded
+    window.
+    """
+
+    id: int
+    body: str
+
+
+@dataclass(frozen=True, slots=True)
 class TranscriptMessage:
     """One transcript row in the user-facing messenger view, across all channels."""
 
@@ -62,6 +75,7 @@ class TranscriptMessage:
     channel_type: str
     in_reply_to_id: int | None
     source_changed_at: datetime | None = None
+    reminder_source: ReminderSource | None = None
 
 
 @dataclass(frozen=True, slots=True)

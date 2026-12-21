@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { deleteMessage, editMessage, sendMessage } from '../api';
 import type { TranscriptMessage } from '../api';
 import { useAuth } from '../auth';
@@ -15,8 +15,20 @@ function isTouchDevice(): boolean {
 export function MessengerPage() {
   const { t, locale } = useI18n();
   const { user, signOut } = useAuth();
-  const { messages, loading, hasMore, loadOlder, trackSent, applyEdit, removeWithAnswers } =
-    useTranscript();
+  const {
+    messages,
+    loading,
+    hasMore,
+    gapsBefore,
+    gapsAfter,
+    loadOlder,
+    loadAround,
+    loadGapBefore,
+    loadGapAfter,
+    trackSent,
+    applyEdit,
+    removeWithAnswers,
+  } = useTranscript();
   const { finishLabel, finishing, finish } = useOngoingEvent();
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
@@ -39,6 +51,38 @@ export function MessengerPage() {
       prependHeight.current = null;
     }
   }, [messages]);
+
+  const [pendingScrollId, setPendingScrollId] = useState<number | null>(null);
+
+  const handleReplyClick = useCallback(
+    async (sourceId: number) => {
+      if (!messages.some((row) => row.id === sourceId)) {
+        try {
+          await loadAround(sourceId);
+        } catch {
+          // A missing or unreachable source simply does not jump.
+          return;
+        }
+      }
+      setPendingScrollId(sourceId);
+    },
+    [messages, loadAround],
+  );
+
+  // The jump lands after the render that carries the target row: splice
+  // inserts resolve through one state round-trip before the element exists.
+  useEffect(() => {
+    if (pendingScrollId === null) {
+      return;
+    }
+    const element = scrollRef.current?.querySelector(`[data-message-id="${pendingScrollId}"]`);
+    if (element) {
+      element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      element.classList.add('message-blink');
+      window.setTimeout(() => element.classList.remove('message-blink'), 550);
+      setPendingScrollId(null);
+    }
+  }, [pendingScrollId, messages]);
 
   const scrollToBottomSoon = useCallback(() => {
     window.setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 0);
@@ -150,7 +194,9 @@ export function MessengerPage() {
         {!loading && messages.length === 0 && (
           <p className="mb-6 text-center text-sm text-slate-500">{t('webui.empty_transcript')}</p>
         )}
-        {!loading && messages.length > 0 && hasMore && (
+        {/* When a spliced island starts the list, its own seam button already
+            covers this exact load, so the top button would duplicate it. */}
+        {!loading && messages.length > 0 && hasMore && !gapsBefore.has(messages[0].id) && (
           <button
             type="button"
             onClick={() => void handleLoadOlder()}
@@ -177,23 +223,45 @@ export function MessengerPage() {
                   {item.label}
                 </p>
               ) : (
-                <MessageBubble
-                  key={item.message.id}
-                  message={item.message}
-                  answer={item.answer}
-                  editing={editingId === item.message.id}
-                  editDraft={editDraft}
-                  active={activeId === item.message.id}
-                  confirmingDelete={confirmingDeleteId === item.message.id}
-                  onToggleActive={() => toggleActive(item.message)}
-                  onEditDraftChange={setEditDraft}
-                  onEditStart={() => startEdit(item.message)}
-                  onEditCancel={() => setEditingId(null)}
-                  onEditSave={() => void saveEdit()}
-                  onDeleteRequest={() => setConfirmingDeleteId(item.message.id)}
-                  onDeleteConfirm={() => void confirmDelete(item.message)}
-                  onDeleteCancel={() => setConfirmingDeleteId(null)}
-                />
+                <Fragment key={item.message.id}>
+                  {gapsBefore.has(item.message.id) && (
+                    <button
+                      type="button"
+                      data-testid="load-gap-before"
+                      onClick={() => void loadGapBefore(item.message.id)}
+                      className="mx-auto my-1 rounded-md border border-slate-700 px-3 py-1 text-xs text-slate-400 hover:bg-slate-800"
+                    >
+                      {t('webui.load_more')}
+                    </button>
+                  )}
+                  <MessageBubble
+                    message={item.message}
+                    answer={item.answer}
+                    editing={editingId === item.message.id}
+                    editDraft={editDraft}
+                    active={activeId === item.message.id}
+                    confirmingDelete={confirmingDeleteId === item.message.id}
+                    onToggleActive={() => toggleActive(item.message)}
+                    onEditDraftChange={setEditDraft}
+                    onEditStart={() => startEdit(item.message)}
+                    onEditCancel={() => setEditingId(null)}
+                    onEditSave={() => void saveEdit()}
+                    onDeleteRequest={() => setConfirmingDeleteId(item.message.id)}
+                    onDeleteConfirm={() => void confirmDelete(item.message)}
+                    onDeleteCancel={() => setConfirmingDeleteId(null)}
+                    onReplyClick={(sourceId) => void handleReplyClick(sourceId)}
+                  />
+                  {gapsAfter.has(item.message.id) && (
+                    <button
+                      type="button"
+                      data-testid="load-gap-after"
+                      onClick={() => void loadGapAfter(item.message.id)}
+                      className="mx-auto my-1 rounded-md border border-slate-700 px-3 py-1 text-xs text-slate-400 hover:bg-slate-800"
+                    >
+                      {t('webui.load_more')}
+                    </button>
+                  )}
+                </Fragment>
               ),
             )}
           </div>

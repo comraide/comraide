@@ -9,7 +9,7 @@ from comraide.core.domain.channels import ChannelType
 from comraide.core.domain.journal import InboundObservation
 from comraide.core.domain.reporting import TranscriptMessage
 from comraide.userweb.deps import StateDep, UserDep
-from comraide.userweb.schemas import MessageIn, TranscriptMessageOut
+from comraide.userweb.schemas import MessageIn, ReminderSourceOut, TranscriptMessageOut
 
 router = APIRouter(prefix="/api/messages", tags=["user-messages"])
 
@@ -19,6 +19,7 @@ TRANSCRIPT_BATCH_SIZE = 30
 def _transcript_out(row: TranscriptMessage) -> TranscriptMessageOut:
     if row.source_changed_at is None:
         raise ValueError("transcript rows must carry the source watermark")
+    source = row.reminder_source
     return TranscriptMessageOut(
         id=row.id,
         direction=row.direction,
@@ -28,6 +29,9 @@ def _transcript_out(row: TranscriptMessage) -> TranscriptMessageOut:
         status=row.status,
         in_reply_to_id=row.in_reply_to_id,
         source_changed_at=row.source_changed_at,
+        reminder_source=(
+            ReminderSourceOut(id=source.id, body=source.body) if source is not None else None
+        ),
     )
 
 
@@ -58,6 +62,32 @@ async def list_messages(
                 before_id=before_id,
                 limit=TRANSCRIPT_BATCH_SIZE,
             )
+    return [_transcript_out(row) for row in rows]
+
+
+AROUND_RADIUS = 10
+
+
+@router.get("/around/{message_id}")
+async def messages_around(
+    user_id: UserDep,
+    state: StateDep,
+    message_id: int,
+) -> list[TranscriptMessageOut]:
+    """A window of transcript rows centered on one message, oldest first.
+
+    Backs the reply-reference jump in the interface: when the source message
+    sits outside the loaded window, the client loads it with ten neighbors on
+    each side and splices the island into the transcript chronologically.
+    """
+    async with state.uow_factory() as uow:
+        rows = await uow.reporting.transcript_around(
+            user_id=user_id,
+            message_id=message_id,
+            radius=AROUND_RADIUS,
+        )
+    if rows is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="message not found")
     return [_transcript_out(row) for row in rows]
 
 

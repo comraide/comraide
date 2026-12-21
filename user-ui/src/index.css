@@ -1,1 +1,15 @@
 @import "tailwindcss";
+
+@keyframes message-blink {
+  0%,
+  100% {
+    filter: none;
+  }
+  50% {
+    filter: brightness(1.8);
+  }
+}
+
+.message-blink {
+  animation: message-blink 0.5s ease-in-out;
+}

@@ -1,9 +1,10 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { AuthProvider } from '../auth';
 import { MessengerPage } from '../pages/Messenger';
 import { buildTranscriptItems } from '../transcriptItems';
+import { useTranscript } from '../useTranscript';
 import { SignInPage } from '../pages/SignIn';
 
 function jsonResponse(payload: unknown, status = 200): Response {
@@ -89,6 +90,7 @@ describe('MessengerPage', () => {
               status: 'ignored',
               in_reply_to_id: 1,
               source_changed_at: '2026-01-01T12:01:00Z',
+              reminder_source: null,
             },
             {
               id: 1,
@@ -99,6 +101,7 @@ describe('MessengerPage', () => {
               status: 'ready',
               in_reply_to_id: null,
               source_changed_at: '2026-01-01T12:00:00Z',
+              reminder_source: null,
             },
           ]),
         );
@@ -157,6 +160,7 @@ describe('MessengerPage', () => {
               status: 'pending',
               in_reply_to_id: null,
               source_changed_at: '2026-01-01T12:00:00Z',
+              reminder_source: null,
             },
           ]),
         );
@@ -197,6 +201,7 @@ describe('MessengerPage', () => {
               status: 'ignored',
               in_reply_to_id: 1,
               source_changed_at: '2026-01-01T12:01:00Z',
+              reminder_source: null,
             },
             {
               id: 1,
@@ -207,6 +212,7 @@ describe('MessengerPage', () => {
               status: 'ready',
               in_reply_to_id: null,
               source_changed_at: '2026-01-01T12:00:00Z',
+              reminder_source: null,
             },
           ]),
         );
@@ -245,6 +251,7 @@ describe('MessengerPage', () => {
               status: 'ignored',
               in_reply_to_id: null,
               source_changed_at: '2026-01-01T13:00:00Z',
+              reminder_source: null,
             },
             {
               id: 1,
@@ -255,6 +262,7 @@ describe('MessengerPage', () => {
               status: 'pending',
               in_reply_to_id: null,
               source_changed_at: '2026-01-01T12:00:00Z',
+              reminder_source: null,
             },
           ]),
         );
@@ -394,6 +402,168 @@ describe('MessengerPage', () => {
     await waitFor(() => expect(screen.queryByTestId('finish-ongoing')).not.toBeInTheDocument());
     expect(finishCalls).toHaveLength(1);
   });
+
+  it('renders the reminder reply row with the truncated source excerpt', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url === '/api/auth/me') {
+        return Promise.resolve(jsonResponse(userPayload));
+      }
+      if (url === '/api/messages') {
+        return Promise.resolve(
+          jsonResponse([
+            {
+              id: 9,
+              direction: 'outbound',
+              body: 'Reminder: stretch',
+              sent_at: '2026-01-01T13:00:00Z',
+              channel_type: 'telegram',
+              status: 'ignored',
+              in_reply_to_id: null,
+              source_changed_at: '2026-01-01T13:00:00Z',
+              reminder_source: { id: 5, body: 'remind me to stretch every morning' },
+            },
+          ]),
+        );
+      }
+      return Promise.resolve(jsonResponse({ detail: 'unexpected' }, 404));
+    });
+
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <MessengerPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    const row = await screen.findByTestId('reminder-reply-row');
+    expect(row).toHaveTextContent('remind me to stretch every morning');
+    // same green tint family as the user bubbles but darker
+    expect(row.className).toContain('bg-emerald-950');
+  });
+
+  it('scrolls to the source with a blink when it is already loaded', async () => {
+    const scrollSpy = vi.fn();
+    Element.prototype.scrollIntoView = scrollSpy;
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url === '/api/auth/me') {
+        return Promise.resolve(jsonResponse(userPayload));
+      }
+      if (url === '/api/messages') {
+        return Promise.resolve(
+          jsonResponse([
+            {
+              id: 9,
+              direction: 'outbound',
+              body: 'Reminder: stretch',
+              sent_at: '2026-01-01T13:00:00Z',
+              channel_type: 'telegram',
+              status: 'ignored',
+              in_reply_to_id: null,
+              source_changed_at: '2026-01-01T13:00:00Z',
+              reminder_source: { id: 5, body: 'remind me to stretch every morning' },
+            },
+            {
+              id: 5,
+              direction: 'inbound',
+              body: 'remind me to stretch every morning',
+              sent_at: '2026-01-01T12:00:00Z',
+              channel_type: 'telegram',
+              status: 'ready',
+              in_reply_to_id: null,
+              source_changed_at: '2026-01-01T12:00:00Z',
+              reminder_source: null,
+            },
+          ]),
+        );
+      }
+      return Promise.resolve(jsonResponse({ detail: 'unexpected' }, 404));
+    });
+
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <MessengerPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    const row = await screen.findByTestId('reminder-reply-row');
+    fireEvent.click(row);
+
+    await waitFor(() => expect(scrollSpy).toHaveBeenCalled());
+    const target = document.querySelector('[data-message-id="5"]');
+    expect(target?.classList.contains('message-blink')).toBe(true);
+  });
+
+  it('loads the source window with seam buttons when it is not loaded', async () => {
+    const scrollSpy = vi.fn();
+    Element.prototype.scrollIntoView = scrollSpy;
+    const aroundRows = [5, 6, 7].map((id) => ({
+      id,
+      direction: 'inbound',
+      body: `history ${id}`,
+      sent_at: '2026-01-01T11:00:00Z',
+      channel_type: 'telegram',
+      status: 'ready',
+      in_reply_to_id: null,
+      source_changed_at: '2026-01-01T11:00:00Z',
+      reminder_source: null,
+    }));
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url === '/api/auth/me') {
+        return Promise.resolve(jsonResponse(userPayload));
+      }
+      if (url === '/api/messages') {
+        return Promise.resolve(
+          jsonResponse([
+            {
+              id: 50,
+              direction: 'outbound',
+              body: 'Reminder: stretch',
+              sent_at: '2026-01-01T13:00:00Z',
+              channel_type: 'telegram',
+              status: 'ignored',
+              in_reply_to_id: null,
+              source_changed_at: '2026-01-01T13:00:00Z',
+              reminder_source: { id: 6, body: 'remind me to stretch' },
+            },
+          ]),
+        );
+      }
+      if (url === '/api/messages/around/6') {
+        return Promise.resolve(jsonResponse(aroundRows));
+      }
+      return Promise.resolve(jsonResponse([]));
+    });
+
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <MessengerPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    const row = await screen.findByTestId('reminder-reply-row');
+    fireEvent.click(row);
+
+    // the spliced island appears in chronological order with both seam buttons
+    await waitFor(() => expect(screen.getByText('history 5')).toBeInTheDocument());
+    expect(screen.getByText('history 6')).toBeInTheDocument();
+    expect(screen.getByTestId('load-gap-before')).toBeInTheDocument();
+    expect(screen.getByTestId('load-gap-after')).toBeInTheDocument();
+    const positions = screen.getByText('history 5').compareDocumentPosition(screen.getByText('Reminder: stretch'));
+    expect(positions & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // and the jump still lands on the source
+    await waitFor(() => expect(scrollSpy).toHaveBeenCalled());
+  });
 });
 
 function transcriptFixture() {
@@ -407,6 +577,7 @@ function transcriptFixture() {
       status: 'ignored',
       in_reply_to_id: 1,
       source_changed_at: '2026-01-01T12:01:00Z',
+      reminder_source: null,
     },
     {
       id: 1,
@@ -417,6 +588,7 @@ function transcriptFixture() {
       status: 'ready',
       in_reply_to_id: null,
       source_changed_at: '2026-01-01T12:00:00Z',
+      reminder_source: null,
     },
   ];
 }
@@ -467,6 +639,7 @@ describe('MessengerPage composing', () => {
             status: 'pending',
             in_reply_to_id: null,
             source_changed_at: '2026-01-01T12:02:00Z',
+            reminder_source: null,
           },
           201,
         );
@@ -502,6 +675,7 @@ describe('MessengerPage composing', () => {
           status: 'pending',
           in_reply_to_id: null,
           source_changed_at: '2026-01-01T12:05:00Z',
+          reminder_source: null,
         });
       }
       return null;
@@ -577,6 +751,7 @@ describe('MessengerPage polling merge', () => {
               status: 'ignored',
               in_reply_to_id: 1,
               source_changed_at: '2026-01-01T12:10:00Z',
+              reminder_source: null,
             },
           ]);
         }
@@ -612,6 +787,7 @@ function fixtureMessage(id: number, sentAt: Date, direction = 'inbound') {
     status: 'ready',
     in_reply_to_id: null,
     source_changed_at: sentAt.toISOString(),
+    reminder_source: null,
   };
 }
 
@@ -831,5 +1007,134 @@ describe('MessengerPage day headers', () => {
     expect(
       headers[0].compareDocumentPosition(firstMessage) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+  });
+});
+function transcriptRow(id: number, overrides: Record<string, unknown> = {}) {
+  return {
+    id,
+    direction: 'inbound',
+    body: `message ${id}`,
+    sent_at: new Date(2026, 0, 1, 12, id).toISOString(),
+    channel_type: 'web',
+    status: 'ready',
+    in_reply_to_id: null,
+    source_changed_at: new Date(2026, 0, 1, 12, id).toISOString(),
+    reminder_source: null,
+    ...overrides,
+  };
+}
+
+describe('useTranscript islands', () => {
+  function mockFetchRoutes(routes: Record<string, unknown>) {
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      for (const [prefix, payload] of Object.entries(routes)) {
+        if (url.startsWith(prefix)) {
+          return Promise.resolve(jsonResponse(typeof payload === 'function' ? payload() : payload));
+        }
+      }
+      return Promise.resolve(jsonResponse([]));
+    });
+    return fetchMock;
+  }
+
+  it('splices an around-chunk with seam buttons on both sides when nothing collides', async () => {
+    const history = [transcriptRow(1), transcriptRow(2), transcriptRow(3)];
+    const chunk = [transcriptRow(101), transcriptRow(102), transcriptRow(103)];
+    mockFetchRoutes({
+      '/api/messages?': [],
+      '/api/messages/around/102': chunk,
+      '/api/messages': history,
+    });
+
+    const { result } = renderHook(() => useTranscript());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    await act(async () => {
+      await result.current.loadAround(102);
+    });
+
+    expect(result.current.messages.map((row) => row.id)).toEqual([1, 2, 3, 101, 102, 103]);
+    expect(result.current.gapsBefore.has(101)).toBe(true);
+    expect(result.current.gapsAfter.has(103)).toBe(true);
+  });
+
+  it('closes the seam on sides where the chunk collides with loaded rows', async () => {
+    const history = [transcriptRow(1), transcriptRow(2), transcriptRow(101), transcriptRow(102)];
+    const chunk = [transcriptRow(99), transcriptRow(100), transcriptRow(101), transcriptRow(102)];
+    mockFetchRoutes({
+      '/api/messages?': [],
+      '/api/messages/around/101': chunk,
+      '/api/messages': history,
+    });
+
+    const { result } = renderHook(() => useTranscript());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    await act(async () => {
+      await result.current.loadAround(101);
+    });
+
+    // rows are deduplicated and sorted; only the beginning is disconnected
+    expect(result.current.messages.map((row) => row.id)).toEqual([1, 2, 99, 100, 101, 102]);
+    expect(result.current.gapsBefore.has(99)).toBe(true);
+    expect(result.current.gapsAfter.size).toBe(0);
+  });
+
+  it('drops seam markers that end up inside the merged island', async () => {
+    // a first island [101..103] with a seam before 101, then a chunk [99..101]
+    // that connects into it: the old seam position is interior now
+    const history = [transcriptRow(1), transcriptRow(2)];
+    const firstChunk = [transcriptRow(101), transcriptRow(102), transcriptRow(103)];
+    const connectingChunk = [transcriptRow(99), transcriptRow(100), transcriptRow(101)];
+    mockFetchRoutes({
+      '/api/messages?': [],
+      '/api/messages/around/102': firstChunk,
+      '/api/messages/around/100': connectingChunk,
+      '/api/messages': history,
+    });
+
+    const { result } = renderHook(() => useTranscript());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    await act(async () => {
+      await result.current.loadAround(102);
+    });
+    expect(result.current.gapsBefore.has(101)).toBe(true);
+
+    await act(async () => {
+      await result.current.loadAround(100);
+    });
+    expect(result.current.gapsBefore.has(101)).toBe(false);
+    // the connecting chunk's start did not collide, so the seam moved there
+    expect(result.current.gapsBefore.has(99)).toBe(true);
+  });
+
+  it('closes a before-seam when the older batch reaches the start of history', async () => {
+    const history = [transcriptRow(1), transcriptRow(2)];
+    const chunk = [transcriptRow(101), transcriptRow(102)];
+    const older = [transcriptRow(3)];
+    mockFetchRoutes({
+      '/api/messages?before_id=101': older,
+      '/api/messages?': [],
+      '/api/messages/around/101': chunk,
+      '/api/messages': history,
+    });
+
+    const { result } = renderHook(() => useTranscript());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    await act(async () => {
+      await result.current.loadAround(101);
+    });
+    expect(result.current.gapsBefore.has(101)).toBe(true);
+
+    await act(async () => {
+      await result.current.loadGapBefore(101);
+    });
+    // short batch: nothing older exists, the seam is gone
+    expect(result.current.gapsBefore.size).toBe(0);
+    expect(result.current.messages.map((row) => row.id)).toEqual([1, 2, 3, 101, 102]);
   });
 });

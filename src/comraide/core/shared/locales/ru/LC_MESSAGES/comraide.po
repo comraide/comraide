@@ -348,6 +348,9 @@ msgstr "Пока нет сообщений. Напишите первую зап
 msgid "webui.load_older"
 msgstr "Загрузить более ранние сообщения"
 
+msgid "webui.load_more"
+msgstr "Загрузить ещё сообщения"
+
 msgid "webui.loading"
 msgstr "Загрузка…"
 

@@ -891,3 +891,131 @@ async def test_ongoing_never_crosses_user_boundaries(
         row = await session.get(EventRow, event_id)
         assert row is not None
         assert row.finished_at is None
+async def seed_reminder_notification(
+    session_factory: async_sessionmaker[AsyncSession],
+    user_id: int = 42,
+) -> tuple[int, int]:
+    """One user message with a reminder plus its delivered notification row.
+
+    Returns (source_message_id, notification_id).
+    """
+    async with session_factory() as session:
+        session.add(UserRow(id=user_id, language_code="en"))
+        await session.flush()
+        channel = ChannelRow(user_id=user_id, type="telegram", external_id=user_id)
+        session.add(channel)
+        await session.flush()
+        sent = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+        source = MessageRow(
+            channel_id=channel.id,
+            external_id=1000,
+            direction="inbound",
+            body="remind me to stretch every morning",
+            sent_at=sent,
+            source_changed_at=sent,
+            last_update_id=1000,
+            timezone="UTC",
+            status="ready",
+            generation=1,
+        )
+        session.add(source)
+        await session.flush()
+        reminder = ReminderRow(
+            message_id=source.id,
+            user_id=user_id,
+            body="stretch",
+            cron="0 8 * * *",
+            next_fire_at=datetime(2026, 1, 2, 8, 0, tzinfo=UTC),
+            timezone="UTC",
+            status="active",
+        )
+        session.add(reminder)
+        await session.flush()
+        notification = MessageRow(
+            channel_id=channel.id,
+            external_id=1001,
+            direction="outbound",
+            body="Reminder: stretch",
+            sent_at=datetime(2026, 1, 2, 8, 0, tzinfo=UTC),
+            source_changed_at=datetime(2026, 1, 2, 8, 0, tzinfo=UTC),
+            last_update_id=1001,
+            timezone="UTC",
+            status="ignored",
+            generation=1,
+            reminder_id=reminder.id,
+        )
+        session.add(notification)
+        await session.flush()
+        ids = (source.id, notification.id)
+        await session.commit()
+    return ids
+
+
+@pytest.mark.asyncio
+async def test_notification_rows_carry_the_reminder_source_excerpt(
+    client: TestClient,
+    fake_oidc: FakeOidcClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    source_id, _notification_id = await seed_reminder_notification(session_factory)
+    complete_sign_in(client, fake_oidc, user_id=42)
+
+    rows = client.get("/api/messages").json()
+    notification = next(row for row in rows if row["direction"] == "outbound")
+    assert notification["reminder_source"] == {
+        "id": source_id,
+        "body": "remind me to stretch every morning",
+    }
+    source = next(row for row in rows if row["direction"] == "inbound")
+    assert source["reminder_source"] is None
+
+
+@pytest.mark.asyncio
+async def test_around_returns_the_window_centered_on_the_target(
+    client: TestClient,
+    fake_oidc: FakeOidcClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    ids = await seed_transcript(session_factory, count=30)
+    complete_sign_in(client, fake_oidc, user_id=42)
+    target = ids[15]
+
+    rows = client.get(f"/api/messages/around/{target}").json()
+    row_ids = [row["id"] for row in rows]
+    assert target in row_ids
+    assert row_ids == sorted(row_ids)
+    position = row_ids.index(target)
+    # radius 10: ten neighbors before, ten after when the history allows
+    assert position == 10
+    assert len(rows) == 21
+
+
+@pytest.mark.asyncio
+async def test_around_clips_the_window_at_history_edges(
+    client: TestClient,
+    fake_oidc: FakeOidcClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    ids = await seed_transcript(session_factory, count=5)
+    complete_sign_in(client, fake_oidc, user_id=42)
+
+    rows = client.get(f"/api/messages/around/{ids[1]}").json()
+    assert [row["id"] for row in rows] == ids
+
+
+@pytest.mark.asyncio
+async def test_around_is_404_for_foreign_or_missing_messages(
+    client: TestClient,
+    fake_oidc: FakeOidcClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    foreign = await seed_transcript(session_factory, user_id=7, count=2)
+    complete_sign_in(client, fake_oidc, user_id=42)
+
+    assert client.get(f"/api/messages/around/{foreign[0]}").status_code == 404
+    assert client.get("/api/messages/around/999999").status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_around_requires_authentication(client: TestClient) -> None:
+    assert client.get("/api/messages/around/1").status_code == 401

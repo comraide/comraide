@@ -20,6 +20,7 @@ UI_STRING_KEYS = (
     "webui.sign_in_with_telegram",
     "webui.sign_out",
     "webui.empty_transcript",
+    "webui.load_more",
     "webui.load_older",
     "webui.loading",
     "webui.sign_in_failed",
