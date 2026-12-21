@@ -206,16 +206,16 @@ export function MessengerPage() {
           </button>
         )}
         {!loading && (
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-5">
             {items.map((item) =>
               item.kind === 'header' ? (
                 <div
                   key={item.key}
-                  className="mt-3 mb-1 flex items-center gap-3 first:mt-0"
+                  className="mt-8 mb-4 flex items-center gap-3 first:mt-0"
                   data-testid="day-header"
                 >
                   <div className="h-px flex-1 bg-slate-800" />
-                  <span className="text-base font-semibold text-slate-400">{item.label}</span>
+                  <span className="text-xl font-semibold text-slate-400">{item.label}</span>
                   <div className="h-px flex-1 bg-slate-800" />
                 </div>
               ) : item.kind === 'empty-today' ? (

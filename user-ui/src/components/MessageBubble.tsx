@@ -152,6 +152,7 @@ function CornerAdaptiveContent(props: {
   time: string;
   showSpinner: boolean;
   body: string;
+  large: boolean;
 }) {
   const [compact, setCompact] = useState(false);
   const textRef = useRef<HTMLSpanElement | null>(null);
@@ -201,7 +202,7 @@ function CornerAdaptiveContent(props: {
       </span>
       <p
         ref={containerRef}
-        className={`${compact ? '' : 'pt-4'} whitespace-pre-wrap text-sm`}
+        className={`${compact ? '' : 'pt-4'} whitespace-pre-wrap ${props.large ? 'text-lg' : 'text-sm'}`}
       >
         <span ref={textRef}>{props.body}</span>
       </p>
@@ -294,6 +295,7 @@ export function MessageBubble(props: MessageBubbleProps) {
           time={formatInstant(message.sent_at, locale)}
           showSpinner={false}
           body={message.body}
+          large={false}
         />
       </div>
     );
@@ -305,7 +307,7 @@ export function MessageBubble(props: MessageBubbleProps) {
         value={props.editDraft}
         onChange={(event) => props.onEditDraftChange(event.target.value)}
         rows={3}
-        className="w-full resize-y rounded-md border border-slate-600 bg-slate-900 px-2 py-1 text-sm text-slate-100 focus:border-emerald-500 focus:outline-none"
+        className="w-full resize-y rounded-md border border-slate-600 bg-slate-900 px-2 py-1 text-lg text-slate-100 focus:border-emerald-500 focus:outline-none"
       />
       <div className="flex justify-end gap-2">
         <button
@@ -361,6 +363,7 @@ export function MessageBubble(props: MessageBubbleProps) {
               time={formatInstant(message.sent_at, locale)}
               showSpinner={!merged}
               body={message.body}
+              large
             />
           )}
         </div>
