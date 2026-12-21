@@ -140,20 +140,18 @@ function reducedMotion(): boolean {
   );
 }
 
-// The clock time floats in the top right corner and the body starts below it,
-// so long messages keep the full width. A short message may instead share the
-// first line with the corner cluster: the component measures whether the whole
-// body renders as a single line that fits beside the cluster with a decent
-// gap, in which case the top padding is dropped and the message rises to the
-// top row. Bodies sitting under a reply row never intersect the corner at all
-// because the row occupies the top strip, so they skip the padding outright.
+// The clock time floats in the top right corner of the body area and the body
+// starts below it, so long messages keep the full width. A short message may
+// instead share the first line with the corner cluster: the component measures
+// whether the whole body renders as a single line that fits beside the cluster
+// with a decent gap, in which case the top padding is dropped and the message
+// rises to the top row.
 const CORNER_GAP_PX = 16;
 
 function CornerAdaptiveContent(props: {
   time: string;
   showSpinner: boolean;
   body: string;
-  needsClearance: boolean;
 }) {
   const [compact, setCompact] = useState(false);
   const textRef = useRef<HTMLSpanElement | null>(null);
@@ -188,22 +186,26 @@ function CornerAdaptiveContent(props: {
     return () => observer.disconnect();
   }, [props.body, props.time, props.showSpinner]);
 
+  // The relative wrapper is the positioning context of the corner cluster:
+  // the time anchors to the text area itself, so inside a reminder
+  // notification it sits over the notification body rather than over the
+  // reply excerpt row flush above.
   return (
-    <>
+    <div className="relative">
       <span
         ref={clusterRef}
-        className="absolute top-1.5 right-3 flex items-center gap-1.5 text-[10px] text-slate-400"
+        className="absolute top-0 right-0 flex items-center gap-1.5 text-[10px] text-slate-400"
       >
         {props.showSpinner && <Spinner />}
         {props.time}
       </span>
       <p
         ref={containerRef}
-        className={`${compact || !props.needsClearance ? '' : 'pt-4'} whitespace-pre-wrap text-sm`}
+        className={`${compact ? '' : 'pt-4'} whitespace-pre-wrap text-sm`}
       >
         <span ref={textRef}>{props.body}</span>
       </p>
-    </>
+    </div>
   );
 }
 
@@ -282,7 +284,7 @@ export function MessageBubble(props: MessageBubbleProps) {
               event.stopPropagation();
               props.onReplyClick(source.id);
             }}
-            className="-mx-4 -mt-2 mb-1.5 flex items-center gap-2 rounded-t-2xl bg-emerald-950/80 py-1.5 pr-10 pl-3 text-left text-emerald-100/90 hover:bg-emerald-900/80"
+            className="-mx-4 -mt-2 mb-1.5 flex items-center gap-2 rounded-t-2xl bg-emerald-950 px-3 py-1.5 text-left text-emerald-100/90 hover:bg-emerald-900"
           >
             <ReplyIcon />
             <span className="line-clamp-2 text-xs">{source.body}</span>
@@ -292,7 +294,6 @@ export function MessageBubble(props: MessageBubbleProps) {
           time={formatInstant(message.sent_at, locale)}
           showSpinner={false}
           body={message.body}
-          needsClearance={source === null}
         />
       </div>
     );
@@ -360,7 +361,6 @@ export function MessageBubble(props: MessageBubbleProps) {
               time={formatInstant(message.sent_at, locale)}
               showSpinner={!merged}
               body={message.body}
-              needsClearance
             />
           )}
         </div>
