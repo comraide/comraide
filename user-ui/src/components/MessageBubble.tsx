@@ -1,10 +1,11 @@
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { TranscriptMessage } from '../api';
 import { useI18n } from '../i18n';
 
+// Inside-message rendering carries the clock time only: the calendar date is
+// already given by the day-boundary headers above the messages.
 export function formatInstant(iso: string, locale: string): string {
   return new Date(iso).toLocaleString(locale, {
-    day: 'numeric',
-    month: 'short',
     hour: '2-digit',
     minute: '2-digit',
   });
@@ -30,6 +31,15 @@ function TrashIcon() {
   );
 }
 
+function Spinner() {
+  return (
+    <div
+      data-testid="answer-spinner"
+      className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-slate-600 border-t-emerald-300"
+    />
+  );
+}
+
 interface MessageActionsProps {
   visible: boolean;
   confirmingDelete: boolean;
@@ -39,7 +49,7 @@ interface MessageActionsProps {
   onDeleteCancel: () => void;
 }
 
-function MessageActions(props: MessageActionsProps) {
+function EditDeleteButtons(props: MessageActionsProps) {
   const { t } = useI18n();
   const visibility = props.visible
     ? 'opacity-100'
@@ -48,20 +58,22 @@ function MessageActions(props: MessageActionsProps) {
     return (
       <div
         onClick={(event) => event.stopPropagation()}
-        className={`mt-1 flex items-center gap-2 text-[11px] transition-opacity ${visibility}`}
+        className={`flex flex-col items-center gap-1 transition-opacity ${visibility}`}
       >
-        <span className="text-slate-300">{t('webui.delete_confirm')}</span>
+        <span className="text-center text-[10px] leading-tight text-slate-300">
+          {t('webui.delete_confirm')}
+        </span>
         <button
           type="button"
           onClick={props.onDeleteConfirm}
-          className="rounded bg-red-800/80 px-2 py-0.5 text-slate-100 hover:bg-red-700"
+          className="rounded bg-red-800/80 px-1.5 py-0.5 text-[10px] text-slate-100 hover:bg-red-700"
         >
           {t('webui.yes')}
         </button>
         <button
           type="button"
           onClick={props.onDeleteCancel}
-          className="rounded border border-slate-600 px-2 py-0.5 text-slate-300 hover:bg-slate-700"
+          className="rounded border border-slate-600 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-700"
         >
           {t('webui.cancel')}
         </button>
@@ -71,14 +83,14 @@ function MessageActions(props: MessageActionsProps) {
   return (
     <div
       onClick={(event) => event.stopPropagation()}
-      className={`mt-1 flex items-center gap-2 transition-opacity ${visibility}`}
+      className={`flex flex-col items-center gap-1 transition-opacity ${visibility}`}
     >
       <button
         type="button"
         aria-label={t('webui.edit')}
         title={t('webui.edit')}
         onClick={props.onEdit}
-        className="rounded p-1 text-slate-400 hover:bg-slate-700 hover:text-slate-200"
+        className="rounded p-1 text-slate-300 hover:bg-emerald-800 hover:text-slate-100"
       >
         <PencilIcon />
       </button>
@@ -87,7 +99,7 @@ function MessageActions(props: MessageActionsProps) {
         aria-label={t('webui.delete')}
         title={t('webui.delete_title')}
         onClick={props.onDeleteRequest}
-        className="rounded p-1 text-slate-400 hover:bg-slate-700 hover:text-red-300"
+        className="rounded p-1 text-slate-300 hover:bg-emerald-800 hover:text-red-300"
       >
         <TrashIcon />
       </button>
@@ -97,6 +109,7 @@ function MessageActions(props: MessageActionsProps) {
 
 export interface MessageBubbleProps {
   message: TranscriptMessage;
+  answer: TranscriptMessage | null;
   editing: boolean;
   editDraft: string;
   active: boolean;
@@ -111,53 +124,135 @@ export interface MessageBubbleProps {
   onDeleteCancel: () => void;
 }
 
+function reducedMotion(): boolean {
+  return (
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
 export function MessageBubble(props: MessageBubbleProps) {
-  const { t, locale } = useI18n();
-  const { message } = props;
+  const { locale } = useI18n();
+  const { t } = useI18n();
+  const { message, answer } = props;
   const inbound = message.direction === 'inbound';
+
+  const rowRef = useRef<HTMLDivElement>(null);
+  const unmergedWidthRef = useRef(0);
+  const merged = inbound && answer !== null;
+
+  // FLIP width animation: while unmerged a ResizeObserver remembers the row's
+  // shrink-to-fit width; the moment the answer merges, the row is pinned back
+  // to that width before paint and then transitioned to full width, so the
+  // composite visibly stretches instead of snapping.
+  useEffect(() => {
+    if (merged || typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    const row = rowRef.current;
+    if (!row) {
+      return;
+    }
+    const observer = new ResizeObserver(() => {
+      unmergedWidthRef.current = row.offsetWidth;
+    });
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [merged]);
+
+  useLayoutEffect(() => {
+    if (!merged || reducedMotion()) {
+      return;
+    }
+    const row = rowRef.current;
+    const startWidth = unmergedWidthRef.current;
+    if (!row || startWidth === 0) {
+      return;
+    }
+    row.style.transition = 'none';
+    row.style.width = `${startWidth}px`;
+    const frame = requestAnimationFrame(() => {
+      row.style.transition = 'width 450ms ease';
+      row.style.width = '100%';
+    });
+    const cleanup = () => {
+      row.style.transition = '';
+      row.style.width = '';
+    };
+    row.addEventListener('transitionend', cleanup, { once: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      row.removeEventListener('transitionend', cleanup);
+      cleanup();
+    };
+  }, [merged]);
+
+  if (!inbound) {
+    // Non-direct outbound rows (reminder notifications, standalone answers
+    // whose origin is not loaded) render as plain bubbles with a timestamp.
+    return (
+      <div className="group relative max-w-[80%] self-start rounded-2xl bg-slate-800 px-4 py-2 text-slate-200">
+        <span className="absolute top-1.5 right-3 text-[10px] text-slate-400">
+          {formatInstant(message.sent_at, locale)}
+        </span>
+        <p className="pr-10 whitespace-pre-wrap text-sm">{message.body}</p>
+      </div>
+    );
+  }
+
+  const body = props.editing ? (
+    <div onClick={(event) => event.stopPropagation()} className="flex flex-col gap-2">
+      <textarea
+        value={props.editDraft}
+        onChange={(event) => props.onEditDraftChange(event.target.value)}
+        rows={3}
+        className="w-full resize-y rounded-md border border-slate-600 bg-slate-900 px-2 py-1 text-sm text-slate-100 focus:border-emerald-500 focus:outline-none"
+      />
+      <div className="flex justify-end gap-2">
+        <button
+          type="button"
+          onClick={props.onEditCancel}
+          className="rounded-md border border-slate-600 px-2 py-1 text-xs text-slate-300 hover:bg-slate-700"
+        >
+          {t('webui.cancel')}
+        </button>
+        <button
+          type="button"
+          onClick={props.onEditSave}
+          disabled={!props.editDraft.trim()}
+          className="rounded-md bg-emerald-700 px-2 py-1 text-xs text-slate-100 hover:bg-emerald-600 disabled:opacity-50"
+        >
+          {t('webui.save')}
+        </button>
+      </div>
+    </div>
+  ) : (
+    <p className="pr-10 whitespace-pre-wrap text-sm">{message.body}</p>
+  );
+
+  // The action column lives inside the bubble on its left: edit/delete
+  // buttons on top, the waiting spinner pinned to the bottom corner while the
+  // answer is outstanding. The answer half is always mounted inside a zero-or
+  // full-height grid track so its arrival animates as a downward roll-out.
   return (
     <div
-      onClick={props.onToggleActive}
-      className={`group max-w-[80%] rounded-2xl px-4 py-2 ${
-        inbound
-          ? 'self-end bg-emerald-900/60 text-slate-100'
-          : 'self-start bg-slate-800 text-slate-200'
-      }`}
+      ref={rowRef}
+      className={`group flex items-stretch self-end ${merged ? 'w-full' : 'max-w-[80%]'}`}
     >
-      {props.editing ? (
-        <div onClick={(event) => event.stopPropagation()} className="flex flex-col gap-2">
-          <textarea
-            value={props.editDraft}
-            onChange={(event) => props.onEditDraftChange(event.target.value)}
-            rows={3}
-            className="w-full resize-y rounded-md border border-slate-600 bg-slate-900 px-2 py-1 text-sm text-slate-100 focus:border-emerald-500 focus:outline-none"
-          />
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={props.onEditCancel}
-              className="rounded-md border border-slate-600 px-2 py-1 text-xs text-slate-300 hover:bg-slate-700"
-            >
-              {t('webui.cancel')}
-            </button>
-            <button
-              type="button"
-              onClick={props.onEditSave}
-              disabled={!props.editDraft.trim()}
-              className="rounded-md bg-emerald-700 px-2 py-1 text-xs text-slate-100 hover:bg-emerald-600 disabled:opacity-50"
-            >
-              {t('webui.save')}
-            </button>
-          </div>
-        </div>
-      ) : (
-        <>
-          <p className="whitespace-pre-wrap text-sm">{message.body}</p>
-          <p className="mt-1 text-right text-[10px] text-slate-400">
-            {formatInstant(message.sent_at, locale)}
-          </p>
-          {inbound && (
-            <MessageActions
+      <div onClick={props.onToggleActive} className="flex min-w-0 flex-1 flex-col">
+        <div
+          data-testid="inbound-bubble"
+          className={`relative flex items-stretch gap-1 bg-emerald-900/60 px-3 py-2 text-slate-100 transition-[border-radius] duration-500 ${
+            merged ? 'rounded-t-2xl' : 'rounded-2xl'
+          }`}
+        >
+          {!props.editing && (
+            <span className="absolute top-1.5 right-3 text-[10px] text-slate-400">
+              {formatInstant(message.sent_at, locale)}
+            </span>
+          )}
+          <div className="flex flex-col items-center justify-between pb-0.5">
+            <EditDeleteButtons
               visible={props.active}
               confirmingDelete={props.confirmingDelete}
               onEdit={props.onEditStart}
@@ -165,9 +260,27 @@ export function MessageBubble(props: MessageBubbleProps) {
               onDeleteConfirm={props.onDeleteConfirm}
               onDeleteCancel={props.onDeleteCancel}
             />
-          )}
-        </>
-      )}
+            {!merged && !props.editing && <Spinner />}
+          </div>
+          <div className="min-w-0 flex-1 pt-0.5">{body}</div>
+        </div>
+        <div
+          className={`grid transition-[grid-template-rows] duration-500 ease-out ${
+            merged ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'
+          }`}
+        >
+          <div className="min-h-0 overflow-hidden">
+            {merged && (
+              <div
+                data-testid="merged-answer"
+                className="rounded-b-2xl bg-slate-800 px-4 py-2 text-slate-200"
+              >
+                <p className="whitespace-pre-wrap text-sm">{answer.body}</p>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

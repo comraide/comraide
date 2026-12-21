@@ -117,13 +117,164 @@ describe('MessengerPage', () => {
     await waitFor(() => expect(screen.getByText('I made a workout')).toBeInTheDocument());
     expect(screen.getByText('Noted in your journal.')).toBeInTheDocument();
 
-    // newest-first API order must render oldest first (messenger reading order)
-    const inbound = screen.getByText('I made a workout').closest('div');
-    const outbound = screen.getByText('Noted in your journal.').closest('div');
-    expect(inbound?.className).toContain('self-end');
-    expect(outbound?.className).toContain('self-start');
-    const positions = inbound!.compareDocumentPosition(outbound!);
-    expect(positions & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // the direct answer merges into one composite below its origin message
+    const bubble = screen.getByTestId('inbound-bubble');
+    const merged = screen.getByTestId('merged-answer');
+    expect(bubble).toHaveTextContent('I made a workout');
+    expect(merged).toHaveTextContent('Noted in your journal.');
+    expect(bubble.className).toContain('rounded-t-2xl');
+    expect(bubble.className).not.toContain('rounded-b');
+    expect(merged.className).toContain('rounded-b-2xl');
+    expect(merged.className).not.toContain('rounded-t');
+    // the composite spans the full chat width and the answer carries no datetime
+    expect(bubble.parentElement?.className).toContain('flex-1');
+    expect(merged.textContent).not.toContain('Jan');
+    // the answer half directly follows the message half inside the roll-out
+    // animation track, with no margin
+    const rollout = bubble.nextSibling as HTMLElement;
+    expect(rollout.className).toContain('grid-rows-[1fr]');
+    expect(rollout.contains(merged)).toBe(true);
+    // the time inside the message is clock-only: no date month anywhere
+    expect(bubble.textContent).not.toContain('Jan');
+  });
+
+  it('shows a spinner beside an unanswered message and hides it once answered', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url === '/api/auth/me') {
+        return Promise.resolve(jsonResponse(userPayload));
+      }
+      if (url === '/api/messages') {
+        return Promise.resolve(
+          jsonResponse([
+            {
+              id: 1,
+              direction: 'inbound',
+              body: 'I made a workout',
+              sent_at: '2026-01-01T12:00:00Z',
+              channel_type: 'telegram',
+              status: 'pending',
+              in_reply_to_id: null,
+              source_changed_at: '2026-01-01T12:00:00Z',
+            },
+          ]),
+        );
+      }
+      return Promise.resolve(jsonResponse({ detail: 'unexpected' }, 404));
+    });
+
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <MessengerPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect(screen.getByText('I made a workout')).toBeInTheDocument());
+    expect(screen.getByTestId('answer-spinner')).toBeInTheDocument();
+    // an unanswered message stays a narrow right-aligned bubble
+    expect(screen.queryByTestId('merged-answer')).not.toBeInTheDocument();
+  });
+
+  it('does not show a spinner once the direct answer exists', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url === '/api/auth/me') {
+        return Promise.resolve(jsonResponse(userPayload));
+      }
+      if (url === '/api/messages') {
+        return Promise.resolve(
+          jsonResponse([
+            {
+              id: 2,
+              direction: 'outbound',
+              body: 'Noted.',
+              sent_at: '2026-01-01T12:01:00Z',
+              channel_type: 'telegram',
+              status: 'ignored',
+              in_reply_to_id: 1,
+              source_changed_at: '2026-01-01T12:01:00Z',
+            },
+            {
+              id: 1,
+              direction: 'inbound',
+              body: 'I made a workout',
+              sent_at: '2026-01-01T12:00:00Z',
+              channel_type: 'telegram',
+              status: 'ready',
+              in_reply_to_id: null,
+              source_changed_at: '2026-01-01T12:00:00Z',
+            },
+          ]),
+        );
+      }
+      return Promise.resolve(jsonResponse({ detail: 'unexpected' }, 404));
+    });
+
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <MessengerPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('merged-answer')).toBeInTheDocument());
+    expect(screen.queryByTestId('answer-spinner')).not.toBeInTheDocument();
+  });
+
+  it('renders reminder notifications without a reply link as standalone bubbles', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url === '/api/auth/me') {
+        return Promise.resolve(jsonResponse(userPayload));
+      }
+      if (url === '/api/messages') {
+        return Promise.resolve(
+          jsonResponse([
+            {
+              id: 3,
+              direction: 'outbound',
+              body: 'Reminder: stretch',
+              sent_at: '2026-01-01T13:00:00Z',
+              channel_type: 'telegram',
+              status: 'ignored',
+              in_reply_to_id: null,
+              source_changed_at: '2026-01-01T13:00:00Z',
+            },
+            {
+              id: 1,
+              direction: 'inbound',
+              body: 'note without answer',
+              sent_at: '2026-01-01T12:00:00Z',
+              channel_type: 'telegram',
+              status: 'pending',
+              in_reply_to_id: null,
+              source_changed_at: '2026-01-01T12:00:00Z',
+            },
+          ]),
+        );
+      }
+      return Promise.resolve(jsonResponse({ detail: 'unexpected' }, 404));
+    });
+
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <MessengerPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect(screen.getByText('Reminder: stretch')).toBeInTheDocument());
+    // standalone outbound bubble, left-aligned, with its datetime
+    const bubble = screen.getByText('Reminder: stretch').closest('.group');
+    expect(bubble?.className).toContain('self-start');
+    expect(screen.queryByTestId('merged-answer')).not.toBeInTheDocument();
   });
 
   it('shows the empty-transcript hint when nothing is stored', async () => {
@@ -466,6 +617,97 @@ function fixtureMessage(id: number, sentAt: Date, direction = 'inbound') {
 
 describe('buildTranscriptItems', () => {
   const now = new Date(2026, 11, 21, 10, 0, 0); // December 21, 2026 local time
+
+  it('merges the first direct answer into its origin and skips it as a row', () => {
+    const origin = fixtureMessage(1, new Date(2026, 11, 21, 9));
+    const answer = {
+      ...fixtureMessage(2, new Date(2026, 11, 21, 9, 1), 'outbound'),
+      in_reply_to_id: 1,
+    };
+    const items = buildTranscriptItems([origin, answer], 'en', 'Today', 'Nothing here yet.', now);
+    const rows = items.filter((item) => item.kind === 'message');
+    expect(rows).toHaveLength(1);
+    if (rows[0].kind === 'message') {
+      expect(rows[0].message.id).toBe(1);
+      expect(rows[0].answer?.id).toBe(2);
+    }
+  });
+
+  it('merges the answer even when other messages arrived in between', () => {
+    // the race condition: the user wrote message 3 before the answer to 1 arrived
+    const origin = fixtureMessage(1, new Date(2026, 11, 21, 9));
+    const inBetween = fixtureMessage(2, new Date(2026, 11, 21, 9, 0, 30));
+    const answer = {
+      ...fixtureMessage(3, new Date(2026, 11, 21, 9, 2), 'outbound'),
+      in_reply_to_id: 1,
+    };
+    const items = buildTranscriptItems([origin, inBetween, answer], 'en', 'Today', 'Nothing here yet.', now);
+    const rows = items.filter((item) => item.kind === 'message');
+    expect(rows).toHaveLength(2);
+    if (rows[0].kind === 'message') {
+      expect(rows[0].message.id).toBe(1);
+      expect(rows[0].answer?.id).toBe(3);
+    }
+    if (rows[1].kind === 'message') {
+      expect(rows[1].message.id).toBe(2);
+      expect(rows[1].answer).toBeNull();
+    }
+  });
+
+  it('keeps outbound rows without a reply link as standalone messages', () => {
+    const notification = fixtureMessage(2, new Date(2026, 11, 21, 9, 1), 'outbound');
+    const items = buildTranscriptItems(
+      [fixtureMessage(1, new Date(2026, 11, 21, 9)), notification],
+      'en',
+      'Today',
+      'Nothing here yet.',
+      now,
+    );
+    const rows = items.filter((item) => item.kind === 'message');
+    expect(rows).toHaveLength(2);
+    if (rows[1].kind === 'message') {
+      expect(rows[1].message.id).toBe(2);
+      expect(rows[1].answer).toBeNull();
+    }
+  });
+
+  it('keeps an answer standalone when its origin is outside the loaded window', () => {
+    const orphan = {
+      ...fixtureMessage(5, new Date(2026, 11, 21, 9, 1), 'outbound'),
+      in_reply_to_id: 99,
+    };
+    const items = buildTranscriptItems(
+      [fixtureMessage(1, new Date(2026, 11, 21, 9)), orphan],
+      'en',
+      'Today',
+      'Nothing here yet.',
+      now,
+    );
+    const rows = items.filter((item) => item.kind === 'message');
+    expect(rows).toHaveLength(2);
+  });
+
+  it('merges only the first direct answer when a fallback chain exists', () => {
+    const origin = fixtureMessage(1, new Date(2026, 11, 21, 9));
+    const first = {
+      ...fixtureMessage(2, new Date(2026, 11, 21, 9, 1), 'outbound'),
+      in_reply_to_id: 1,
+    };
+    const fallback = {
+      ...fixtureMessage(3, new Date(2026, 11, 21, 9, 2), 'outbound'),
+      in_reply_to_id: 1,
+    };
+    const items = buildTranscriptItems([origin, first, fallback], 'en', 'Today', 'Nothing here yet.', now);
+    const rows = items.filter((item) => item.kind === 'message');
+    expect(rows).toHaveLength(2);
+    if (rows[0].kind === 'message') {
+      expect(rows[0].answer?.id).toBe(2);
+    }
+    if (rows[1].kind === 'message') {
+      expect(rows[1].message.id).toBe(3);
+      expect(rows[1].answer).toBeNull();
+    }
+  });
 
   it('inserts a header wherever the day changes and not within one day', () => {
     const items = buildTranscriptItems(

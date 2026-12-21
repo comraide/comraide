@@ -180,6 +180,7 @@ export function MessengerPage() {
                 <MessageBubble
                   key={item.message.id}
                   message={item.message}
+                  answer={item.answer}
                   editing={editingId === item.message.id}
                   editDraft={editDraft}
                   active={activeId === item.message.id}

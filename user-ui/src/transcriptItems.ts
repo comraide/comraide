@@ -3,7 +3,7 @@ import type { TranscriptMessage } from './api';
 export type TranscriptItem =
   | { kind: 'header'; key: string; label: string }
   | { kind: 'empty-today'; key: string; label: string }
-  | { kind: 'message'; message: TranscriptMessage };
+  | { kind: 'message'; message: TranscriptMessage; answer: TranscriptMessage | null };
 
 function dayKeyOf(date: Date): string {
   return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
@@ -45,13 +45,41 @@ export function buildTranscriptItems(
     lastDayKey = dayKey;
   };
 
+  // Direct answers (outbound rows replying to an inbound message) do not
+  // render as separate bubbles: the first one merges into its origin message
+  // as the bottom half of one composite block, wherever chronology placed it.
+  // Answers whose origin is outside the loaded window, and the rare fallback
+  // chain answers beyond the first, keep rendering as standalone rows.
+  const inboundIds = new Set(
+    messages.filter((message) => message.direction === 'inbound').map((message) => message.id),
+  );
+  const firstAnswerByOrigin = new Map<number, TranscriptMessage>();
   for (const message of messages) {
+    if (
+      message.direction === 'outbound' &&
+      message.in_reply_to_id !== null &&
+      inboundIds.has(message.in_reply_to_id) &&
+      !firstAnswerByOrigin.has(message.in_reply_to_id)
+    ) {
+      firstAnswerByOrigin.set(message.in_reply_to_id, message);
+    }
+  }
+  const mergedAnswerIds = new Set(
+    [...firstAnswerByOrigin.values()].map((answer) => answer.id),
+  );
+
+  for (const message of messages) {
+    if (mergedAnswerIds.has(message.id)) {
+      continue;
+    }
     const sentAt = new Date(message.sent_at);
     const key = dayKeyOf(sentAt);
     if (key !== lastDayKey) {
       pushHeader(key, sentAt);
     }
-    items.push({ kind: 'message', message });
+    const answer =
+      message.direction === 'inbound' ? (firstAnswerByOrigin.get(message.id) ?? null) : null;
+    items.push({ kind: 'message', message, answer });
   }
   if (lastDayKey !== todayKey) {
     pushHeader(todayKey, now);
