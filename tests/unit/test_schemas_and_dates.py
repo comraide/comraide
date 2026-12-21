@@ -3,12 +3,8 @@ from datetime import UTC, date, datetime
 import pytest
 
 from comraide.core.domain.dates import ensure_aware_utc, local_reference_datetime, months_before
-from comraide.core.domain.extraction import (
-    MAX_CHILD_EVENTS,
-    MAX_TAGS_PER_EVENT,
-    ExtractionValidationError,
-    validate_extraction_payload,
-)
+from comraide.core.domain.extraction import MAX_CHILD_EVENTS, MAX_TAGS_PER_EVENT
+from comraide.intelligence.schemas import ExtractionValidationError, validate_extraction_payload
 
 
 def valid_root(**overrides: object) -> dict[str, object]:

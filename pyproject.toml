@@ -93,11 +93,18 @@ disallow_untyped_defs = false
 
 [tool.importlinter]
 root_package = "comraide"
+include_external_packages = true
 
 # The layered component boundaries mirroring the future repository split:
 # core is self-contained; storage and intelligence are adapter layers depending
 # only on core; the application shells (telegram, admin, userweb, cli) wire
 # adapters and never depend on each other or on foreign channel layers.
+[[tool.importlinter.contracts]]
+name = "domain layer never imports infrastructure frameworks"
+type = "forbidden"
+source_modules = ["comraide.core.domain"]
+forbidden_modules = ["pydantic", "sqlalchemy", "fastapi", "aiogram", "openai", "itsdangerous", "argon2"]
+
 [[tool.importlinter.contracts]]
 name = "core does not depend on any adapter or shell layer"
 type = "forbidden"

@@ -17,15 +17,17 @@ from openai.types.chat.completion_create_params import ResponseFormat
 from openai.types.shared_params.response_format_json_schema import ResponseFormatJSONSchema
 
 from comraide.core.domain.extraction import (
-    EXTRACTION_JSON_SCHEMA,
     ExtractionError,
     ExtractionInput,
     ExtractionResult,
-    ExtractionValidationError,
-    validate_extraction_payload,
 )
 from comraide.core.shared.i18n import catalog_text
 from comraide.core.shared.logformat import truncate_content
+from comraide.intelligence.schemas import (
+    EXTRACTION_JSON_SCHEMA,
+    ExtractionValidationError,
+    validate_extraction_payload,
+)
 
 MAX_MODEL_OUTPUT_CHARS = 20000
 

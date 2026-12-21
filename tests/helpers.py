@@ -1,6 +1,6 @@
 import inspect
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from aiogram.types import CallbackQuery, Chat, Message, Update, User
 
@@ -9,9 +9,10 @@ from comraide.core.domain.extraction import (
     ExtractionError,
     ExtractionInput,
     ExtractionResult,
-    validate_extraction_payload,
 )
 from comraide.core.domain.ports import DeliveryError, SentMessageInfo
+from comraide.intelligence.schemas import validate_extraction_payload
+from comraide.storage.repositories import stats_events
 
 USER_ID = 42
 CHAT_ID = 42
@@ -302,3 +303,30 @@ def make_callback_update(
         data=data,
     )
     return Update(update_id=update_id, callback_query=query)
+
+
+async def tag_stats(session_factory, tag: str, day: date):
+    async with session_factory() as session:
+        return await stats_events(
+            session,
+            user_id=USER_ID,
+            tag=tag,
+            date_from=day,
+            date_to=day,
+        )
+
+
+def ongoing_root(
+    tags: list[str],
+    started_at: str = "2026-01-01T10:00:00",
+    finish_label: str = "Finish workout",
+    data: dict[str, object] | None = None,
+) -> dict[str, object]:
+    return root_payload(
+        tags,
+        data or {},
+        ongoing=True,
+        started_at=started_at,
+        finish_label=finish_label,
+    )
+

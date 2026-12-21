@@ -19,7 +19,7 @@ from comraide.core.domain.ports import (
     KeyboardRows,
     SentMessageInfo,
 )
-from comraide.storage.repositories import allocate_external_id
+from comraide.storage.repositories.journal import allocate_external_id
 
 
 class WebSender:

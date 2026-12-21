@@ -4,12 +4,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, Request
 from itsdangerous import URLSafeTimedSerializer
 
 from comraide.core.domain.ports import UnitOfWork
 from comraide.core.domain.reporting import AdminAccount
 from comraide.core.shared.security import SESSION_COOKIE_NAME, load_session
+from comraide.core.shared.web import authenticate_session
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,26 +34,17 @@ async def require_admin(
     request: Request,
     state: StateDep,
 ) -> AdminAccount:
-    cookie = request.cookies.get(SESSION_COOKIE_NAME)
-    if cookie is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="authentication required",
-        )
-    admin_id = load_session(state.serializer, cookie)
-    if admin_id is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="authentication required",
-        )
-    async with state.uow_factory() as uow:
-        admin = await uow.admins.get_admin(admin_id)
-    if admin is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="authentication required",
-        )
-    return admin
+    async def fetch(admin_id: int) -> AdminAccount | None:
+        async with state.uow_factory() as uow:
+            return await uow.admins.get_admin(admin_id)
+
+    return await authenticate_session(
+        request,
+        serializer=state.serializer,
+        cookie_name=SESSION_COOKIE_NAME,
+        load=load_session,
+        fetch=fetch,
+    )
 
 
 AdminDep = Annotated[AdminAccount, Depends(require_admin)]
