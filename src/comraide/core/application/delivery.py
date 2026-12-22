@@ -11,6 +11,7 @@ from comraide.core.domain.ports import (
     DeliveryError,
     KeyboardRows,
     MessageSender,
+    RichContent,
     SentMessageInfo,
 )
 
@@ -45,12 +46,14 @@ class CompositeSender:
         channel_external_id: int | None,
         text: str,
         keyboard: KeyboardRows | None = None,
+        rich: RichContent | None = None,
     ) -> SentMessageInfo:
         return await self._route(channel_type).send_message(
             channel_type=channel_type,
             channel_external_id=channel_external_id,
             text=text,
             keyboard=keyboard,
+            rich=rich,
         )
 
     async def answer_interaction(self, *, interaction_id: str, text: str) -> None:

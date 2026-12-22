@@ -46,6 +46,23 @@ class SentMessageInfo:
     body: str
 
 
+@dataclass(frozen=True, slots=True)
+class RichContent:
+    """Channel-generic rich presentation of one outbound message.
+
+    The template is a channel-independent HTML fragment with ``{{key}}``
+    substitution tokens, the stylesheet its canonical styling and the state
+    the dynamic token values. Channels with rich-presentation idioms render
+    them natively - Telegram as a widget whose chat state carries the values,
+    so later edits of the state re-render the delivered presentation - while
+    the plain text body always remains the fallback rendering.
+    """
+
+    template: str
+    css: str
+    state: dict[str, str]
+
+
 class PersistenceError(Exception):
     """Any failure of a persistence adapter, translated at the port boundary.
 
@@ -74,6 +91,7 @@ class MessageSender(Protocol):
         channel_external_id: int | None,
         text: str,
         keyboard: KeyboardRows | None = None,
+        rich: RichContent | None = None,
     ) -> SentMessageInfo: ...
 
     async def answer_interaction(self, *, interaction_id: str, text: str) -> None: ...

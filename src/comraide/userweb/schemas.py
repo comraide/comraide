@@ -28,6 +28,7 @@ class TranscriptMessageOut(BaseModel):
     in_reply_to_id: int | None
     source_changed_at: datetime
     reminder_source: ReminderSourceOut | None = None
+    html: str | None = None
 
 
 class MessageIn(BaseModel):

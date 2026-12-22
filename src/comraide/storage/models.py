@@ -111,11 +111,20 @@ class MessageRow(Base):
         ForeignKey("messages.id", ondelete="CASCADE"),
         nullable=True,
     )
+    meta:                Mapped[dict[str, object] | None] = mapped_column(
+        # none_as_null: an unassigned or None metadata is a SQL NULL, never the
+        # JSON-encoded null - the object check constraint counts on it.
+        JSONB(none_as_null=True),
+        nullable=True,
+    )
 
     __table_args__ = (
         CheckConstraint("direction IN ('inbound', 'outbound')", name="messages_direction_check"),
         CheckConstraint(
             "status IN ('pending', 'ready', 'ignored', 'failed')", name="messages_status_check"
+        ),
+        CheckConstraint(
+            "meta IS NULL OR jsonb_typeof(meta) = 'object'", name="messages_meta_object_check"
         ),
         UniqueConstraint(
             "channel_id", "external_id", name="messages_channel_message_key"

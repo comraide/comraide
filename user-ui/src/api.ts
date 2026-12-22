@@ -26,6 +26,7 @@ export interface TranscriptMessage {
   in_reply_to_id: number | null;
   source_changed_at: string;
   reminder_source: ReminderSource | null;
+  html: string | null;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {

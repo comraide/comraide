@@ -993,6 +993,7 @@ async def test_ongoing_never_crosses_user_boundaries(
 async def seed_reminder_notification(
     session_factory: async_sessionmaker[AsyncSession],
     user_id: int = 42,
+    meta: dict[str, object] | None = None,
 ) -> tuple[int, int]:
     """One user message with a reminder plus its delivered notification row.
 
@@ -1042,6 +1043,7 @@ async def seed_reminder_notification(
             status="ignored",
             generation=1,
             reminder_id=reminder.id,
+            meta=meta,
         )
         session.add(notification)
         await session.flush()
@@ -1067,6 +1069,50 @@ async def test_notification_rows_carry_the_reminder_source_excerpt(
     }
     source = next(row for row in rows if row["direction"] == "inbound")
     assert source["reminder_source"] is None
+
+
+@pytest.mark.asyncio
+async def test_notification_rows_with_metadata_carry_rendered_html(
+    client: TestClient,
+    fake_oidc: FakeOidcClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    await seed_reminder_notification(session_factory, meta={"content": "stretch <daily>"})
+    complete_sign_in(client, fake_oidc, user_id=42)
+
+    rows = client.get("/api/messages").json()
+    notification = next(row for row in rows if row["direction"] == "outbound")
+    html = notification["html"]
+    assert html is not None
+    assert html.startswith('<div class="reminder-notification">')
+    assert "<header>Reminder:</header>" in html
+    # Dynamic values are escaped: the content never becomes markup.
+    assert "<section>stretch &lt;daily&gt;</section>" in html
+    assert notification["body"] == "Reminder: stretch"
+
+    # Plain rows carry no rich rendering.
+    source = next(row for row in rows if row["direction"] == "inbound")
+    assert source["html"] is None
+
+
+@pytest.mark.asyncio
+async def test_rendered_html_title_follows_the_interface_language(
+    client: TestClient,
+    fake_oidc: FakeOidcClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    await seed_reminder_notification(session_factory, meta={"content": "estirar"})
+    complete_sign_in(client, fake_oidc, user_id=42)
+    async with session_factory() as session:
+        await session.execute(
+            sql_update(UserRow).where(UserRow.id == 42).values(language_code="es")
+        )
+        await session.commit()
+
+    rows = client.get("/api/messages").json()
+    notification = next(row for row in rows if row["direction"] == "outbound")
+    assert "<header>Recordatorio:</header>" in notification["html"]
+    assert "<section>estirar</section>" in notification["html"]
 
 
 @pytest.mark.asyncio

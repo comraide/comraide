@@ -8,6 +8,8 @@ from fastapi import APIRouter, HTTPException, Query, Response, status
 from comraide.core.domain.channels import ChannelType
 from comraide.core.domain.journal import InboundObservation
 from comraide.core.domain.reporting import TranscriptMessage
+from comraide.core.shared.i18n import catalog_text, normalize_language_code
+from comraide.core.shared.richtext import render_reminder_notification
 from comraide.userweb.deps import StateDep, UserDep
 from comraide.userweb.schemas import MessageIn, ReminderSourceOut, TranscriptMessageOut
 
@@ -16,7 +18,23 @@ router = APIRouter(prefix="/api/messages", tags=["user-messages"])
 TRANSCRIPT_BATCH_SIZE = 30
 
 
-def _transcript_out(row: TranscriptMessage) -> TranscriptMessageOut:
+def _rendered_html(row: TranscriptMessage, *, locale: str) -> str | None:
+    # Rich rendering is driven by the row metadata alone: it is self-sufficient
+    # even after the reminder reference is nulled with the source's deletion.
+    # The title renders in the interface locale at serve time, so it follows a
+    # language change without rewriting stored rows.
+    if row.meta is None:
+        return None
+    content = row.meta.get("content")
+    if not isinstance(content, str):
+        return None
+    return render_reminder_notification(
+        title=catalog_text(locale, "reminder.title"),
+        content=content,
+    )
+
+
+def _transcript_out(row: TranscriptMessage, *, locale: str) -> TranscriptMessageOut:
     if row.source_changed_at is None:
         raise ValueError("transcript rows must carry the source watermark")
     source = row.reminder_source
@@ -32,6 +50,7 @@ def _transcript_out(row: TranscriptMessage) -> TranscriptMessageOut:
         reminder_source=(
             ReminderSourceOut(id=source.id, body=source.body) if source is not None else None
         ),
+        html=_rendered_html(row, locale=locale),
     )
 
 
@@ -62,7 +81,9 @@ async def list_messages(
                 before_id=before_id,
                 limit=TRANSCRIPT_BATCH_SIZE,
             )
-    return [_transcript_out(row) for row in rows]
+        stored = await uow.users.stored_language(user_id=user_id)
+    locale = normalize_language_code(stored)
+    return [_transcript_out(row, locale=locale) for row in rows]
 
 
 AROUND_RADIUS = 10
@@ -86,9 +107,11 @@ async def messages_around(
             message_id=message_id,
             radius=AROUND_RADIUS,
         )
+        stored = await uow.users.stored_language(user_id=user_id)
     if rows is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="message not found")
-    return [_transcript_out(row) for row in rows]
+    locale = normalize_language_code(stored)
+    return [_transcript_out(row, locale=locale) for row in rows]
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)

@@ -558,6 +558,7 @@ async def record_outbound(session: AsyncSession, observation: OutboundObservatio
             generation=0,
             reminder_id=observation.reminder_id,
             in_reply_to_id=observation.in_reply_to_message_id,
+            meta=observation.meta,
         )
         .on_conflict_do_nothing()
     )

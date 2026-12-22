@@ -22,6 +22,7 @@ class RecordingSender:
         channel_external_id: int | None,
         text: str,
         keyboard: object = None,
+        rich: object = None,
     ) -> SentMessageInfo:
         self.sent.append((channel_type, channel_external_id, text))
         return SentMessageInfo(

@@ -17,6 +17,7 @@ from comraide.core.domain.channels import ChannelType
 from comraide.core.domain.ports import (
     DeliveryError,
     KeyboardRows,
+    RichContent,
     SentMessageInfo,
 )
 from comraide.storage.repositories.journal import allocate_external_id
@@ -35,7 +36,10 @@ class WebSender:
         channel_external_id: int | None,
         text: str,
         keyboard: KeyboardRows | None = None,
+        rich: RichContent | None = None,
     ) -> SentMessageInfo:
+        # Rich presentation data is deliberately ignored here: web rendering is
+        # driven by the metadata recorded on the transcript row itself.
         if channel_type != ChannelType.WEB:
             raise DeliveryError(f"web delivery cannot address channel type {channel_type}")
         async with self._session_factory() as session:

@@ -287,6 +287,9 @@ msgstr "Recordatorio repetitivo guardado: %(body)s - próximo aviso %(when)s, pr
 msgid "reminder.error"
 msgstr "No pude programar ese recordatorio: %(reason)s"
 
+msgid "reminder.title"
+msgstr "Recordatorio:"
+
 #. Placeholders: body.
 msgid "reminder.notification"
 msgstr "Recordatorio: %(body)s"

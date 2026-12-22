@@ -292,6 +292,9 @@ msgstr "Повторяющееся напоминание сохранено: %(
 msgid "reminder.error"
 msgstr "Не удалось запланировать это напоминание: %(reason)s"
 
+msgid "reminder.title"
+msgstr "Напоминание:"
+
 #. Placeholders: body.
 msgid "reminder.notification"
 msgstr "Напоминание: %(body)s"

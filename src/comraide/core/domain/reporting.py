@@ -76,6 +76,7 @@ class TranscriptMessage:
     in_reply_to_id: int | None
     source_changed_at: datetime | None = None
     reminder_source: ReminderSource | None = None
+    meta: dict[str, object] | None = None
 
 
 @dataclass(frozen=True, slots=True)

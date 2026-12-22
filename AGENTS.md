@@ -82,6 +82,7 @@ Seven application tables - `users`, `channels`, `messages`, `events`, `user_fact
 | `generation` | integer token for conditional writes, increment on changed input and explicit retry |
 | `reminder_id` | nullable BIGINT foreign key to `reminders.id`, set only on outbound reminder-notification rows, SET NULL on delete |
 | `in_reply_to_id` | nullable BIGINT self-reference to the inbound message an outbound row answers, cascade delete so deleting a message collects the system's answers with it |
+| `meta` | nullable JSONB object with the dynamic rich-presentation values of an outbound system message (for reminder notifications, the content line); the source of truth for the web rich rendering and for future rewrites of delivered presentation state, NULL on rows without rich presentation |
 
 `events`:
 

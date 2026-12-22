@@ -175,6 +175,7 @@ class OutboundObservation:
     timezone: str
     reminder_id: int | None = None
     in_reply_to_message_id: int | None = None
+    meta: dict[str, object] | None = None
 
 
 @dataclass(frozen=True, slots=True)

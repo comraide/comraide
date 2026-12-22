@@ -91,6 +91,7 @@ describe('MessengerPage', () => {
               in_reply_to_id: 1,
               source_changed_at: '2026-01-01T12:01:00Z',
               reminder_source: null,
+              html: null,
             },
             {
               id: 1,
@@ -102,6 +103,7 @@ describe('MessengerPage', () => {
               in_reply_to_id: null,
               source_changed_at: '2026-01-01T12:00:00Z',
               reminder_source: null,
+              html: null,
             },
           ]),
         );
@@ -161,6 +163,7 @@ describe('MessengerPage', () => {
               in_reply_to_id: null,
               source_changed_at: '2026-01-01T12:00:00Z',
               reminder_source: null,
+              html: null,
             },
           ]),
         );
@@ -202,6 +205,7 @@ describe('MessengerPage', () => {
               in_reply_to_id: 1,
               source_changed_at: '2026-01-01T12:01:00Z',
               reminder_source: null,
+              html: null,
             },
             {
               id: 1,
@@ -213,6 +217,7 @@ describe('MessengerPage', () => {
               in_reply_to_id: null,
               source_changed_at: '2026-01-01T12:00:00Z',
               reminder_source: null,
+              html: null,
             },
           ]),
         );
@@ -252,6 +257,7 @@ describe('MessengerPage', () => {
               in_reply_to_id: null,
               source_changed_at: '2026-01-01T13:00:00Z',
               reminder_source: null,
+              html: null,
             },
             {
               id: 1,
@@ -263,6 +269,7 @@ describe('MessengerPage', () => {
               in_reply_to_id: null,
               source_changed_at: '2026-01-01T12:00:00Z',
               reminder_source: null,
+              html: null,
             },
           ]),
         );
@@ -423,6 +430,7 @@ describe('MessengerPage', () => {
               in_reply_to_id: null,
               source_changed_at: '2026-01-01T13:00:00Z',
               reminder_source: { id: 5, body: 'remind me to stretch every morning' },
+              html: null,
             },
           ]),
         );
@@ -444,6 +452,53 @@ describe('MessengerPage', () => {
     // so the row never reads as one of the user's own messages
     expect(row.className).toContain('bg-[#0c1714]');
     expect(row.className).not.toContain('bg-emerald-900');
+  });
+
+  it('renders rich server-rendered html instead of the plain body', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url === '/api/auth/me') {
+        return Promise.resolve(jsonResponse(userPayload));
+      }
+      if (url === '/api/messages') {
+        return Promise.resolve(
+          jsonResponse([
+            {
+              id: 9,
+              direction: 'outbound',
+              body: 'Reminder: stretch',
+              sent_at: '2026-01-01T13:00:00Z',
+              channel_type: 'telegram',
+              status: 'ignored',
+              in_reply_to_id: null,
+              source_changed_at: '2026-01-01T13:00:00Z',
+              reminder_source: { id: 5, body: 'remind me to stretch every morning' },
+              html: '<div class="reminder-notification"><svg class="rn-icon"></svg><div class="rn-text"><header>Reminder:</header><section>stretch</section></div></div>',
+            },
+          ]),
+        );
+      }
+      return Promise.resolve(jsonResponse({ detail: 'unexpected' }, 404));
+    });
+
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <MessengerPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    const container = await screen.findByTestId('reminder-reply-row');
+    expect(container).toBeInTheDocument();
+    const rich = document.querySelector('.reminder-notification');
+    expect(rich).not.toBeNull();
+    expect(rich?.querySelector('header')?.textContent).toBe('Reminder:');
+    expect(rich?.querySelector('section')?.textContent).toBe('stretch');
+    // the plain body text does not duplicate the rich rendering
+    const bubble = rich?.closest('.bg-slate-800');
+    expect(bubble?.textContent).not.toContain('Reminder: stretch');
   });
 
   it('scrolls to the source with a blink when it is already loaded', async () => {
@@ -468,6 +523,7 @@ describe('MessengerPage', () => {
               in_reply_to_id: null,
               source_changed_at: '2026-01-01T13:00:00Z',
               reminder_source: { id: 5, body: 'remind me to stretch every morning' },
+              html: null,
             },
             {
               id: 5,
@@ -479,6 +535,7 @@ describe('MessengerPage', () => {
               in_reply_to_id: null,
               source_changed_at: '2026-01-01T12:00:00Z',
               reminder_source: null,
+              html: null,
             },
           ]),
         );
@@ -523,6 +580,7 @@ describe('MessengerPage', () => {
               in_reply_to_id: null,
               source_changed_at: '2026-01-01T13:00:00Z',
               reminder_source: { id: 6, body: 'remind me to stretch' },
+              html: null,
             },
           ]),
         );
@@ -569,6 +627,7 @@ describe('MessengerPage', () => {
       in_reply_to_id: null,
       source_changed_at: '2026-01-01T11:00:00Z',
       reminder_source: null,
+      html: null,
     }));
     const fetchMock = vi.spyOn(globalThis, 'fetch');
     fetchMock.mockImplementation((input) => {
@@ -589,6 +648,7 @@ describe('MessengerPage', () => {
               in_reply_to_id: null,
               source_changed_at: '2026-01-01T13:00:00Z',
               reminder_source: { id: 6, body: 'remind me to stretch' },
+              html: null,
             },
           ]),
         );
@@ -634,6 +694,7 @@ function transcriptFixture() {
       in_reply_to_id: 1,
       source_changed_at: '2026-01-01T12:01:00Z',
       reminder_source: null,
+      html: null,
     },
     {
       id: 1,
@@ -645,6 +706,7 @@ function transcriptFixture() {
       in_reply_to_id: null,
       source_changed_at: '2026-01-01T12:00:00Z',
       reminder_source: null,
+      html: null,
     },
   ];
 }
@@ -696,6 +758,7 @@ describe('MessengerPage composing', () => {
             in_reply_to_id: null,
             source_changed_at: '2026-01-01T12:02:00Z',
             reminder_source: null,
+            html: null,
           },
           201,
         );
@@ -732,6 +795,7 @@ describe('MessengerPage composing', () => {
           in_reply_to_id: null,
           source_changed_at: '2026-01-01T12:05:00Z',
           reminder_source: null,
+          html: null,
         });
       }
       return null;
@@ -808,6 +872,7 @@ describe('MessengerPage polling merge', () => {
               in_reply_to_id: 1,
               source_changed_at: '2026-01-01T12:10:00Z',
               reminder_source: null,
+              html: null,
             },
           ]);
         }
@@ -844,6 +909,7 @@ function fixtureMessage(id: number, sentAt: Date, direction = 'inbound') {
     in_reply_to_id: null,
     source_changed_at: sentAt.toISOString(),
     reminder_source: null,
+    html: null,
   };
 }
 
@@ -1076,6 +1142,7 @@ function transcriptRow(id: number, overrides: Record<string, unknown> = {}) {
     in_reply_to_id: null,
     source_changed_at: new Date(2026, 0, 1, 12, id).toISOString(),
     reminder_source: null,
+    html: null,
     ...overrides,
   };
 }

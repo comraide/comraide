@@ -271,6 +271,7 @@ def _to_transcript_message(
         in_reply_to_id=message.in_reply_to_id,
         source_changed_at=ensure_aware_utc(message.source_changed_at),
         reminder_source=source,
+        meta=message.meta,
     )
 
 

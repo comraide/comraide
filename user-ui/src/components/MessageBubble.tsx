@@ -300,12 +300,25 @@ export function MessageBubble(props: MessageBubbleProps) {
             <span className="line-clamp-2 text-xs">{source.body}</span>
           </button>
         )}
-          <CornerAdaptiveContent
-            time={formatInstant(message.sent_at, locale)}
-            showSpinner={false}
-            body={message.body}
-            large={false}
-          />
+          {message.html ? (
+            // Rich rows carry server-rendered HTML instantiated from the fixed
+            // shared template with escaped dynamic values, so direct injection
+            // is safe without a client-side sanitizer. The content is always
+            // tall enough that the corner time gets its own strip unconditionally.
+            <div className="relative">
+              <span className="absolute top-0 right-0 flex items-center gap-1.5 text-[10px] text-slate-400">
+                {formatInstant(message.sent_at, locale)}
+              </span>
+              <div className="pt-4" dangerouslySetInnerHTML={{ __html: message.html }} />
+            </div>
+          ) : (
+            <CornerAdaptiveContent
+              time={formatInstant(message.sent_at, locale)}
+              showSpinner={false}
+              body={message.body}
+              large={false}
+            />
+          )}
         </div>
         <div className="flex w-7 shrink-0 flex-col items-center pt-1.5 pl-1">
           <EditDeleteButtons

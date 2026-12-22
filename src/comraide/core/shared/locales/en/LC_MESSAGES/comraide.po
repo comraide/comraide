@@ -280,6 +280,9 @@ msgstr "Repeating reminder saved: %(body)s - next fire %(when)s, schedule %(cron
 msgid "reminder.error"
 msgstr "I could not schedule that reminder: %(reason)s"
 
+msgid "reminder.title"
+msgstr "Reminder:"
+
 #. Placeholders: body.
 msgid "reminder.notification"
 msgstr "Reminder: %(body)s"

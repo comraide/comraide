@@ -4,6 +4,10 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 
 from comraide.core.application.reminders import ReminderScheduler
+from comraide.core.shared.richtext import (
+    REMINDER_NOTIFICATION_CSS,
+    REMINDER_NOTIFICATION_TEMPLATE,
+)
 from comraide.storage.repositories import uow_factory
 from comraide.telegram.polling import dispatch_update
 from tests.conftest import fetch_reminders, inbound_rows, outbound_rows
@@ -134,6 +138,41 @@ async def test_due_one_shot_fires_once_and_links_the_notification(
     # A later pass does not redeliver.
     assert await scheduler.run_due(datetime(2026, 1, 1, 13, 0, tzinfo=UTC)) == 0
     assert len(await notification_rows(session_factory)) == 1
+
+
+async def test_due_notification_carries_rich_state_and_metadata(
+    application, session_factory, extractor, sender
+) -> None:
+    extractor.when(
+        "stretch",
+        no_event_result(reminders=[one_shot_reminder("stretch", "2026-01-01T12:30:00")]),
+    )
+    await dispatch_update(
+        application,
+        make_update(
+            update_id=1,
+            message_id=1,
+            text="Remind me in 30 minutes to stretch",
+            sent_at=utc_datetime(2026, 1, 1),
+        ),
+    )
+    scheduler = build_scheduler(session_factory, sender)
+
+    assert await scheduler.run_due(datetime(2026, 1, 1, 12, 30, tzinfo=UTC)) == 1
+
+    # The delivery carries the channel-generic rich presentation: the shared
+    # template and stylesheet plus the dynamic values as its state.
+    rich = sender.sent_rich[-1]
+    assert rich is not None
+    assert rich.template == REMINDER_NOTIFICATION_TEMPLATE
+    assert rich.css == REMINDER_NOTIFICATION_CSS
+    assert rich.state == {"title": "Reminder:", "content": "stretch"}
+
+    # The transcript row records the dynamic data as its metadata: the source
+    # of truth for the web rendering and for future state rewrites.
+    notifications = await notification_rows(session_factory)
+    assert len(notifications) == 1
+    assert notifications[0].meta == {"content": "stretch"}
 
 
 async def test_missed_recurring_occurrences_fire_once_and_resume_the_schedule(

@@ -13,10 +13,14 @@ from datetime import datetime
 
 from comraide.core.domain.channels import ChannelType
 from comraide.core.domain.journal import OutboundObservation
-from comraide.core.domain.ports import DeliveryError, MessageSender, UnitOfWork
+from comraide.core.domain.ports import DeliveryError, MessageSender, RichContent, UnitOfWork
 from comraide.core.domain.reminders import Reminder, next_cron_occurrence
 from comraide.core.shared.i18n import catalog_text, normalize_language_code
 from comraide.core.shared.logformat import truncate_content
+from comraide.core.shared.richtext import (
+    REMINDER_NOTIFICATION_CSS,
+    REMINDER_NOTIFICATION_TEMPLATE,
+)
 
 logger = logging.getLogger(__name__)
 telegram_out = logging.getLogger("comraide.telegram.out")
@@ -54,11 +58,22 @@ class ReminderScheduler:
             stored = await uow.users.stored_language(user_id=reminder.user_id)
         locale = normalize_language_code(stored)
         text = catalog_text(locale, "reminder.notification", body=reminder.body)
+        # The rich presentation carries the localized title and the reminder
+        # description as its dynamic state; the plain text stays the fallback.
+        rich = RichContent(
+            template=REMINDER_NOTIFICATION_TEMPLATE,
+            css=REMINDER_NOTIFICATION_CSS,
+            state={
+                "title":   catalog_text(locale, "reminder.title"),
+                "content": reminder.body,
+            },
+        )
         try:
             sent = await self._sender.send_message(
                 channel_type=ChannelType(reminder.channel_type),
                 channel_external_id=reminder.channel_external_id,
                 text=text,
+                rich=rich,
             )
         except DeliveryError as exc:
             logger.warning(
@@ -100,6 +115,7 @@ class ReminderScheduler:
                     sent_at=sent.sent_at,
                     timezone=self._timezone,
                     reminder_id=reminder.id,
+                    meta={"content": reminder.body},
                 )
             )
             await uow.commit()

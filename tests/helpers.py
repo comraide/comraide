@@ -147,6 +147,7 @@ class FakeSender:
         self.sent_texts: list[str] = []
         self.sent_chat_ids: list[int] = []
         self.sent_keyboards: list[object] = []
+        self.sent_rich: list[object] = []
         self.callback_answers: list[str] = []
         self.edits: list[tuple[int, str, object]] = []
         self.fail_next = False
@@ -160,6 +161,7 @@ class FakeSender:
         channel_external_id: int | None,
         text: str,
         keyboard: object = None,
+        rich: object = None,
     ) -> SentMessageInfo:
         if self.fail_next:
             self.fail_next = False
@@ -167,6 +169,7 @@ class FakeSender:
         self.sent_texts.append(text)
         self.sent_chat_ids.append(channel_external_id or 0)
         self.sent_keyboards.append(keyboard)
+        self.sent_rich.append(rich)
         self._next_id += 1
         sent_at = datetime(2026, 1, 1, tzinfo=UTC) + timedelta(seconds=self._next_id)
         return SentMessageInfo(

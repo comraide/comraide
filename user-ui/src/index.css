@@ -13,3 +13,36 @@
 .message-blink {
   animation: message-blink 0.5s ease-in-out;
 }
+
+/* Rich reminder-notification rendering. This block mirrors the canonical
+   REMINDER_NOTIFICATION_CSS in src/comraide/core/shared/richtext.py - the two
+   must stay in sync so the telegram widget and the web rendering match. The
+   channel defines --rn-base-size as its user-message font size (here text-lg);
+   the title sizes slightly above it and the content slightly above the title. */
+.reminder-notification {
+  --rn-base-size: 1.125rem;
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  font-size: var(--rn-base-size, 1rem);
+  line-height: 1.3;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.reminder-notification .rn-icon {
+  width: 2.1em;
+  height: 2.1em;
+  flex: none;
+  opacity: 0.85;
+}
+.reminder-notification .rn-text {
+  min-width: 0;
+}
+.reminder-notification header {
+  font-size: 1.11em;
+  font-weight: 600;
+}
+.reminder-notification section {
+  font-size: 1.28em;
+  overflow-wrap: break-word;
+}
