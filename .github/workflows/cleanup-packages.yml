@@ -1,0 +1,54 @@
+name: Cleanup packages
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "42 4 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cleanup-packages
+  cancel-in-progress: false
+
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      KEEP_VERSIONS: "10"
+    steps:
+      - name: Delete package versions beyond the newest ten
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -eu
+          # Derived in shell because schedule events carry no reliable event payload.
+          PACKAGE_API="/orgs/${REPOSITORY%/*}/packages/container/${REPOSITORY#*/}"
+          # Only tagged versions enter the retention count: every publish tags
+          # its version immutably with the commit SHA, so the ten newest tagged
+          # versions are exactly the ten newest deployable images. Untagged
+          # versions are never deleted - multi-architecture child manifests of a
+          # tagged index can surface as untagged versions, and deleting one
+          # would corrupt the tagged image it belongs to.
+          ids=$(
+            gh api --paginate --slurp "$PACKAGE_API/versions" \
+              --jq 'add | map(select(.metadata.container.tags | length > 0))
+                    | sort_by(.created_at) | reverse | .['"$KEEP_VERSIONS"':] | .[].id'
+          )
+          failures=0
+          for id in $ids; do
+            echo "deleting version $id"
+            if ! gh api --method DELETE "$PACKAGE_API/versions/$id"; then
+              echo "failed to delete version $id" >&2
+              failures=1
+            fi
+          done
+          if [ -z "$ids" ]; then
+            echo "nothing to delete: at most $KEEP_VERSIONS tagged versions exist"
+          fi
+          exit "$failures"

@@ -108,13 +108,31 @@ export function MessengerPage() {
     if (pendingScrollId === null) {
       return;
     }
-    const element = scrollRef.current?.querySelector(`[data-message-id="${pendingScrollId}"]`);
-    if (element) {
-      element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const container = scrollRef.current;
+    const element = container?.querySelector(`[data-message-id="${pendingScrollId}"]`);
+    if (!container || !element) {
+      return;
+    }
+    element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setPendingScrollId(null);
+    // The blink waits for the scrolling to settle: a far jump animates long
+    // enough that an immediate blink would be over before the row arrives in
+    // view. Scrolling counts as finished once no scroll events have fired for
+    // a beat; when no scrolling is needed at all, the initial quiet timer
+    // fires the blink on its own. No cleanup on purpose: the scheduling is
+    // fire-once per jump and survives unrelated transcript updates that re-run
+    // this effect, while the leftover listener detaches itself when it fires.
+    const blink = () => {
+      container.removeEventListener('scroll', onScroll);
       element.classList.add('message-blink');
       window.setTimeout(() => element.classList.remove('message-blink'), 550);
-      setPendingScrollId(null);
-    }
+    };
+    const onScroll = () => {
+      window.clearTimeout(settled);
+      settled = window.setTimeout(blink, 150);
+    };
+    let settled = window.setTimeout(blink, 150);
+    container.addEventListener('scroll', onScroll);
   }, [pendingScrollId, messages]);
 
   const handleLoadOlder = useCallback(async () => {
@@ -306,7 +324,7 @@ export function MessengerPage() {
           aria-label={t('webui.jump_to_bottom')}
           title={t('webui.jump_to_bottom')}
           onClick={jumpToBottom}
-          className="absolute right-4 bottom-4 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-slate-700/60 text-slate-200 shadow-lg backdrop-blur-sm transition-colors hover:bg-slate-600/80"
+          className="absolute right-6 bottom-4 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-slate-700/60 text-slate-200 shadow-lg backdrop-blur-sm transition-colors hover:bg-slate-600/80"
         >
           <svg viewBox="0 0 20 20" fill="currentColor" className="h-5 w-5" aria-hidden="true">
             <path d="M10 3a1 1 0 0 1 1 1v9.59l3.3-3.3a1 1 0 1 1 1.4 1.42l-5 5a1 1 0 0 1-1.4 0l-5-5a1 1 0 1 1 1.4-1.42l3.3 3.3V4a1 1 0 0 1 1-1z" />

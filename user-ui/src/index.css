@@ -1,5 +1,17 @@
 @import "tailwindcss";
 
+/* Desktop scrollbar theming for the dark interface: a thin slate thumb over a
+   transparent track, so the bar stays present but quiet. Only the standard
+   properties are used on purpose: Chromium ignores the legacy ::-webkit-scrollbar
+   pseudo-element styling entirely once scrollbar-width appears anywhere in the
+   document, so mixing the two mechanisms would silently flatten the look there.
+   scrollbar-width is not inherited, hence the universal selector. Mobile
+   platforms use overlay scrollbars and are unaffected. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #334155 transparent;
+}
+
 @keyframes message-blink {
   0%,
   100% {

@@ -555,8 +555,85 @@ describe('MessengerPage', () => {
     fireEvent.click(row);
 
     await waitFor(() => expect(scrollSpy).toHaveBeenCalled());
+    // The blink is deferred until scrolling settles - in jsdom no scroll
+    // events fire, so the initial quiet timer schedules it shortly after.
     const target = document.querySelector('[data-message-id="5"]');
-    expect(target?.classList.contains('message-blink')).toBe(true);
+    await waitFor(() => expect(target?.classList.contains('message-blink')).toBe(true));
+  });
+
+  it('defers the blink until scrolling settles instead of blinking mid-flight', async () => {
+    const scrollSpy = vi.fn();
+    Element.prototype.scrollIntoView = scrollSpy;
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url === '/api/auth/me') {
+        return Promise.resolve(jsonResponse(userPayload));
+      }
+      if (url === '/api/messages') {
+        return Promise.resolve(
+          jsonResponse([
+            {
+              id: 9,
+              direction: 'outbound',
+              body: 'Reminder: stretch',
+              sent_at: '2026-01-01T13:00:00Z',
+              channel_type: 'telegram',
+              status: 'ignored',
+              in_reply_to_id: null,
+              source_changed_at: '2026-01-01T13:00:00Z',
+              reminder_source: { id: 5, body: 'remind me to stretch every morning' },
+              html: null,
+            },
+            {
+              id: 5,
+              direction: 'inbound',
+              body: 'remind me to stretch every morning',
+              sent_at: '2026-01-01T12:00:00Z',
+              channel_type: 'telegram',
+              status: 'ready',
+              in_reply_to_id: null,
+              source_changed_at: '2026-01-01T12:00:00Z',
+              reminder_source: null,
+              html: null,
+            },
+          ]),
+        );
+      }
+      return Promise.resolve(jsonResponse([]));
+    });
+
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <MessengerPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    const row = await screen.findByTestId('reminder-reply-row');
+
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(row);
+      await vi.advanceTimersByTimeAsync(0);
+      const target = document.querySelector('[data-message-id="5"]');
+      const container = document.querySelector('main') as HTMLElement;
+
+      // While scroll events keep arriving - the smooth animation is still
+      // running - the quiet timer keeps resetting and no blink starts.
+      for (let step = 0; step < 5; step += 1) {
+        await vi.advanceTimersByTimeAsync(100);
+        fireEvent.scroll(container);
+      }
+      await vi.advanceTimersByTimeAsync(100);
+      expect(target?.classList.contains('message-blink')).toBe(false);
+
+      // Once the events stop, the blink lands after the quiet beat.
+      await vi.advanceTimersByTimeAsync(200);
+      expect(target?.classList.contains('message-blink')).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('deletes an independent notification through the right-side column', async () => {
