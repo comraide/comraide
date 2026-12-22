@@ -26,7 +26,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}
         run: |
-          set -eu
+          set -euo pipefail
           # Derived in shell because schedule events carry no reliable event payload.
           PACKAGE_API="/orgs/${REPOSITORY%/*}/packages/container/${REPOSITORY#*/}"
           # Only tagged versions enter the retention count: every publish tags
@@ -35,9 +35,13 @@ jobs:
           # versions are never deleted - multi-architecture child manifests of a
           # tagged index can surface as untagged versions, and deleting one
           # would corrupt the tagged image it belongs to.
+          # gh rejects --slurp together with --jq, so the pages stream raw into
+          # a local jq slurp: --paginate emits one JSON array per page back to
+          # back, jq -s collects the documents into an array of arrays and add
+          # flattens them before filtering.
           ids=$(
-            gh api --paginate --slurp "$PACKAGE_API/versions" \
-              --jq 'add | map(select(.metadata.container.tags | length > 0))
+            gh api --paginate "$PACKAGE_API/versions" \
+              | jq -sr '(add // []) | map(select(.metadata.container.tags | length > 0))
                     | sort_by(.created_at) | reverse | .['"$KEEP_VERSIONS"':] | .[].id'
           )
           failures=0
