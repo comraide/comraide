@@ -78,6 +78,25 @@ export function MessengerPage() {
     }
   }, [messages]);
 
+  // Layout-driven pinning: the finish-activity bar appearing or disappearing
+  // and window resizing change the scroll container's own box without any
+  // transcript change, so the messages effect above never fires for them -
+  // yet a shrink hides the freshly pinned end behind the new chrome. While
+  // the pin holds, container resizes re-anchor the end as well.
+  useEffect(() => {
+    const container = scrollRef.current;
+    if (!container || typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    const observer = new ResizeObserver(() => {
+      if (atBottomRef.current) {
+        bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+      }
+    });
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, []);
+
   const jumpToBottom = useCallback(() => {
     const container = scrollRef.current;
     if (container) {
@@ -357,7 +376,9 @@ export function MessengerPage() {
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.shiftKey) {
+              // Bare Enter writes a newline; sending is deliberate, Ctrl+Enter
+              // (Cmd+Enter on macOS) only.
+              if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
                 event.preventDefault();
                 void submit();
               }

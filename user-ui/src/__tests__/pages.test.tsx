@@ -859,6 +859,54 @@ describe('MessengerPage composing', () => {
     expect(JSON.parse(String(post![1]?.body))).toEqual({ body: 'Ran 5 km' });
   });
 
+  it('writes a newline on bare Enter and sends only on Ctrl+Enter', async () => {
+    const fetchMock = mockTranscriptApi((url, init) => {
+      if (url === '/api/messages' && init?.method === 'POST') {
+        return jsonResponse(
+          {
+            id: 3,
+            direction: 'inbound',
+            body: 'line one',
+            sent_at: '2026-01-01T12:02:00Z',
+            channel_type: 'web',
+            status: 'pending',
+            in_reply_to_id: null,
+            source_changed_at: '2026-01-01T12:02:00Z',
+            reminder_source: null,
+            html: null,
+          },
+          201,
+        );
+      }
+      return null;
+    });
+
+    renderMessenger();
+    await waitFor(() => expect(screen.getByText('I made a workout')).toBeInTheDocument());
+
+    const box = screen.getByPlaceholderText(/write a message/i);
+    fireEvent.change(box, { target: { value: 'line one' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+
+    // Bare Enter is a plain newline keystroke now: nothing is sent and the
+    // textarea keeps its value untouched.
+    expect(
+      fetchMock.mock.calls.some(
+        (call) => String(call[0]) === '/api/messages' && (call[1]?.method ?? '') === 'POST',
+      ),
+    ).toBe(false);
+    expect((box as HTMLTextAreaElement).value).toBe('line one');
+
+    fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true });
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(
+          (call) => String(call[0]) === '/api/messages' && (call[1]?.method ?? '') === 'POST',
+        ),
+      ).toBe(true),
+    );
+  });
+
   it('edits an inbound message inline and saves the new text', async () => {
     const fetchMock = mockTranscriptApi((url, init) => {
       if (url === '/api/messages/1' && init?.method === 'PUT') {
@@ -1080,6 +1128,60 @@ describe('MessengerPage bottom pinning', () => {
       expect(position.top).toBe(1000);
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it('re-anchors the pinned end when the container itself resizes', async () => {
+    // jsdom has no ResizeObserver: a fake captures the callback the component
+    // registers, so the test can fire layout notifications directly.
+    const callbacks: ResizeObserverCallback[] = [];
+    class FakeResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        callbacks.push(callback);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+    try {
+      mockTranscriptApi();
+      const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView');
+
+      renderMessenger();
+      await waitFor(() => expect(screen.getByText('I made a workout')).toBeInTheDocument());
+      scrollSpy.mockClear();
+
+      const main = document.querySelector('main') as HTMLElement;
+      const fireResize = () => {
+        for (const callback of callbacks) {
+          callback([], {} as ResizeObserver);
+        }
+      };
+
+      // Pinned at the end (jsdom distances are zero), a container resize -
+      // the finish-activity bar appearing - re-anchors the end.
+      fireResize();
+      expect(scrollSpy).toHaveBeenCalledWith({ behavior: 'smooth' });
+
+      // Scrolled up beyond the threshold the same resize moves nothing.
+      let top = 100;
+      Object.defineProperty(main, 'scrollHeight', { get: () => 1000, configurable: true });
+      Object.defineProperty(main, 'clientHeight', { get: () => 500, configurable: true });
+      Object.defineProperty(main, 'scrollTop', {
+        get: () => top,
+        set: (value) => {
+          top = value;
+        },
+        configurable: true,
+      });
+      fireEvent.scroll(main);
+      await waitFor(() => expect(screen.getByTestId('jump-to-bottom')).toBeInTheDocument());
+      scrollSpy.mockClear();
+      fireResize();
+      expect(scrollSpy).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 });
