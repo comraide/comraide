@@ -898,6 +898,115 @@ describe('MessengerPage polling merge', () => {
   });
 });
 
+describe('MessengerPage bottom pinning', () => {
+  const polledMessage = {
+    id: 7,
+    direction: 'outbound',
+    body: 'Reminder: stretch',
+    sent_at: '2026-01-01T13:00:00Z',
+    channel_type: 'telegram',
+    status: 'ignored',
+    in_reply_to_id: null,
+    source_changed_at: '2026-01-01T13:00:00Z',
+    reminder_source: null,
+    html: null,
+  };
+
+  function mockScrollPosition(
+    main: HTMLElement,
+    metrics: { scrollHeight: number; clientHeight: number; scrollTop: number },
+  ) {
+    let top = metrics.scrollTop;
+    Object.defineProperty(main, 'scrollHeight', {
+      get: () => metrics.scrollHeight,
+      configurable: true,
+    });
+    Object.defineProperty(main, 'clientHeight', {
+      get: () => metrics.clientHeight,
+      configurable: true,
+    });
+    Object.defineProperty(main, 'scrollTop', {
+      get: () => top,
+      set: (value) => {
+        top = value;
+      },
+      configurable: true,
+    });
+    return {
+      get top() {
+        return top;
+      },
+    };
+  }
+
+  it('keeps the end in view when new messages arrive while at the bottom', async () => {
+    vi.useFakeTimers();
+    try {
+      mockTranscriptApi((url) => {
+        if (url.startsWith('/api/messages?after_id=')) {
+          return jsonResponse([polledMessage]);
+        }
+        return null;
+      });
+      const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView');
+
+      renderMessenger();
+      await vi.waitFor(() => expect(screen.getByText('I made a workout')).toBeInTheDocument());
+      scrollSpy.mockClear();
+
+      await vi.advanceTimersByTimeAsync(4000);
+      await vi.waitFor(() => expect(screen.getByText('Reminder: stretch')).toBeInTheDocument());
+
+      // jsdom has no layout, so the distance from the end is zero: the pin
+      // holds and the arrival scrolled the list to the end again.
+      expect(scrollSpy).toHaveBeenCalledWith({ behavior: 'smooth' });
+      expect(screen.queryByTestId('jump-to-bottom')).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stays put when scrolled up, shows the jump button and jumps instantly', async () => {
+    vi.useFakeTimers();
+    try {
+      mockTranscriptApi((url) => {
+        if (url.startsWith('/api/messages?after_id=')) {
+          return jsonResponse([polledMessage]);
+        }
+        return null;
+      });
+      const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView');
+
+      renderMessenger();
+      await vi.waitFor(() => expect(screen.getByText('I made a workout')).toBeInTheDocument());
+
+      const main = document.querySelector('main');
+      expect(main).not.toBeNull();
+      const position = mockScrollPosition(main as HTMLElement, {
+        scrollHeight: 1000,
+        clientHeight: 500,
+        scrollTop: 100,
+      });
+      fireEvent.scroll(main as HTMLElement);
+
+      // 400px above the fresh end: the button appears and polling moves nothing.
+      // vi.waitFor advances fake timers itself; testing-library's findBy would deadlock.
+      await vi.waitFor(() => expect(screen.getByTestId('jump-to-bottom')).toBeInTheDocument());
+      scrollSpy.mockClear();
+
+      await vi.advanceTimersByTimeAsync(4000);
+      await vi.waitFor(() => expect(screen.getByText('Reminder: stretch')).toBeInTheDocument());
+      expect(scrollSpy).not.toHaveBeenCalled();
+
+      // The jump is instant: scrollTop is set to the scroll height directly.
+      fireEvent.click(screen.getByTestId('jump-to-bottom'));
+      expect(position.top).toBe(1000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 function fixtureMessage(id: number, sentAt: Date, direction = 'inbound') {
   return {
     id,

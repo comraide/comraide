@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { deleteMessage, editMessage, sendMessage } from '../api';
 import type { TranscriptMessage } from '../api';
 import { useAuth } from '../auth';
@@ -11,6 +11,10 @@ import { buildTranscriptItems } from '../transcriptItems';
 function isTouchDevice(): boolean {
   return 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 }
+
+// The distance from the fresh end within which the user counts as being at
+// the bottom: auto-scroll pinning holds and the jump button stays hidden.
+const AT_BOTTOM_THRESHOLD_PX = 16;
 
 export function MessengerPage() {
   const { t, locale } = useI18n();
@@ -40,8 +44,25 @@ export function MessengerPage() {
   const scrollRef = useRef<HTMLElement>(null);
   const initialScrollDone = useRef(false);
   const prependHeight = useRef<number | null>(null);
+  // Pinned-to-bottom tracking: the ref feeds the scroll effects without a
+  // render round-trip, the state drives the jump button visibility. Both share
+  // the 16px threshold - within it the user counts as being at the fresh end.
+  const atBottomRef = useRef(true);
+  const [atBottom, setAtBottom] = useState(true);
 
-  useEffect(() => {
+  const handleScroll = useCallback(() => {
+    const container = scrollRef.current;
+    if (!container) {
+      return;
+    }
+    const distance = container.scrollHeight - container.scrollTop - container.clientHeight;
+    atBottomRef.current = distance <= AT_BOTTOM_THRESHOLD_PX;
+    setAtBottom(atBottomRef.current);
+  }, []);
+
+  // Scroll adjustments run before paint so neither the pinning nor the
+  // prepend restore ever flashes a wrong frame.
+  useLayoutEffect(() => {
     const container = scrollRef.current;
     if (!initialScrollDone.current && messages.length > 0) {
       bottomRef.current?.scrollIntoView();
@@ -49,8 +70,20 @@ export function MessengerPage() {
     } else if (container && prependHeight.current !== null) {
       container.scrollTop += container.scrollHeight - prependHeight.current;
       prependHeight.current = null;
+    } else if (container && atBottomRef.current) {
+      // While the user rests at the fresh end the list stays pinned: newly
+      // sent or polled messages keep the end in view. Scrolling up beyond the
+      // threshold lifts the pin and arriving messages stop moving the list.
+      bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
   }, [messages]);
+
+  const jumpToBottom = useCallback(() => {
+    const container = scrollRef.current;
+    if (container) {
+      container.scrollTop = container.scrollHeight;
+    }
+  }, []);
 
   const [pendingScrollId, setPendingScrollId] = useState<number | null>(null);
 
@@ -84,10 +117,6 @@ export function MessengerPage() {
     }
   }, [pendingScrollId, messages]);
 
-  const scrollToBottomSoon = useCallback(() => {
-    window.setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 0);
-  }, []);
-
   const handleLoadOlder = useCallback(async () => {
     const oldest = messages[0];
     if (oldest === undefined) {
@@ -109,11 +138,10 @@ export function MessengerPage() {
       const sent = await sendMessage(body);
       trackSent(sent);
       setDraft('');
-      scrollToBottomSoon();
     } finally {
       setSending(false);
     }
-  }, [draft, sending, trackSent, scrollToBottomSoon]);
+  }, [draft, sending, trackSent]);
 
   const startEdit = useCallback((message: TranscriptMessage) => {
     setEditingId(message.id);
@@ -183,9 +211,11 @@ export function MessengerPage() {
           </button>
         </div>
       </header>
+      <div className="relative mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col">
       <main
         ref={scrollRef}
-        className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col overflow-y-auto px-4 py-6"
+        onScroll={handleScroll}
+        className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-6"
       >
         {/* mt-auto anchors sparse content to the bottom, messenger-style; once the
             transcript overflows, the margin collapses and scrolling is unaffected. */}
@@ -269,6 +299,21 @@ export function MessengerPage() {
         <div ref={bottomRef} />
         </div>
       </main>
+      {!atBottom && (
+        <button
+          type="button"
+          data-testid="jump-to-bottom"
+          aria-label={t('webui.jump_to_bottom')}
+          title={t('webui.jump_to_bottom')}
+          onClick={jumpToBottom}
+          className="absolute right-4 bottom-4 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-slate-700/60 text-slate-200 shadow-lg backdrop-blur-sm transition-colors hover:bg-slate-600/80"
+        >
+          <svg viewBox="0 0 20 20" fill="currentColor" className="h-5 w-5" aria-hidden="true">
+            <path d="M10 3a1 1 0 0 1 1 1v9.59l3.3-3.3a1 1 0 1 1 1.4 1.42l-5 5a1 1 0 0 1-1.4 0l-5-5a1 1 0 1 1 1.4-1.42l3.3 3.3V4a1 1 0 0 1 1-1z" />
+          </svg>
+        </button>
+      )}
+      </div>
       {finishLabel !== null && (
         <div className="shrink-0 border-t border-slate-800 px-4 pt-3">
           <button

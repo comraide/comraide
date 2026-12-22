@@ -312,7 +312,14 @@ class ReportingRepository(Protocol):
         user_id: int,
         page: int,
         per_page: int,
-    ) -> tuple[list[TranscriptEntry], int]: ...
+    ) -> tuple[list[TranscriptEntry], int]:
+        """One newest-first pagination slice in display order.
+
+        Page numbering runs backwards through history: page 1 carries the most
+        recent messages and the last page the oldest, while the entries inside
+        every page stay ordered oldest-to-newest for reading.
+        """
+        ...
 
     async def user_exists(self, *, user_id: int) -> bool: ...
 

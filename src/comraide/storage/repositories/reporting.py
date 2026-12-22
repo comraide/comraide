@@ -192,11 +192,15 @@ async def transcript_page(
         select(MessageRow)
         .join(ChannelRow, ChannelRow.id == MessageRow.channel_id)
         .where(ChannelRow.user_id == user_id)
-        .order_by(MessageRow.sent_at, MessageRow.external_id)
+        # Pagination slices newest-first, so page 1 carries the most recent
+        # messages and the last page the oldest; the slice itself is reversed
+        # back below, keeping the on-page order oldest-to-newest.
+        .order_by(MessageRow.sent_at.desc(), MessageRow.external_id.desc())
         .offset(offset)
         .limit(per_page)
     )
     messages = list(rows.scalars())
+    messages.reverse()
 
     events_by_key: dict[int, list[StoredEvent]] = {}
     if messages:

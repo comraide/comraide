@@ -328,12 +328,21 @@ export function UserDetailPage() {
               className="mt-6 flex items-center justify-center gap-4"
               aria-label="pagination"
             >
+              {/* Page numbering runs backwards through history: page 1 is the
+                  newest slice, the last page the oldest. */}
+              <button
+                onClick={() => goToPage(1)}
+                disabled={page <= 1}
+                className="rounded bg-slate-800 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-700 disabled:opacity-40"
+              >
+                « First
+              </button>
               <button
                 onClick={() => goToPage(page - 1)}
                 disabled={page <= 1}
                 className="rounded bg-slate-800 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-700 disabled:opacity-40"
               >
-                ← Older
+                ← Newer
               </button>
               <span className="text-sm text-slate-400">
                 page {data.page} of {data.pages}
@@ -343,7 +352,14 @@ export function UserDetailPage() {
                 disabled={page >= data.pages}
                 className="rounded bg-slate-800 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-700 disabled:opacity-40"
               >
-                Newer →
+                Older →
+              </button>
+              <button
+                onClick={() => goToPage(data.pages)}
+                disabled={page >= data.pages}
+                className="rounded bg-slate-800 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-700 disabled:opacity-40"
+              >
+                Last »
               </button>
             </nav>
           )}

@@ -21,6 +21,7 @@ UI_STRING_KEYS = (
     "webui.sign_out",
     "webui.empty_transcript",
     "webui.load_more",
+    "webui.jump_to_bottom",
     "webui.load_older",
     "webui.loading",
     "webui.sign_in_failed",

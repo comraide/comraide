@@ -345,6 +345,9 @@ msgstr "Aún no hay mensajes. Escribe tu primera entrada del diario abajo."
 msgid "webui.load_older"
 msgstr "Cargar mensajes anteriores"
 
+msgid "webui.jump_to_bottom"
+msgstr "Ir a los mensajes más recientes"
+
 msgid "webui.load_more"
 msgstr "Cargar más mensajes"
 

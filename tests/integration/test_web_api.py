@@ -319,7 +319,7 @@ async def test_telegram_user_detail_endpoint(client, session_factory) -> None:
     assert unauthenticated.status_code == 401
 
 
-async def test_user_messages_paginated_in_historical_order(client, session_factory) -> None:
+async def test_user_messages_paginated_newest_first(client, session_factory) -> None:
     await seed_admin(session_factory)
     await seed_user_with_messages(session_factory, user_id=42, message_count=45, with_events=True)
     login(client)
@@ -332,11 +332,18 @@ async def test_user_messages_paginated_in_historical_order(client, session_facto
     assert payload["per_page"] == 20
     assert len(payload["items"]) == 20
 
+    # Page 1 is the newest slice, displayed oldest-to-newest within the page.
     bodies = [item["body"] for item in payload["items"]]
-    assert bodies[0] == "message number 1"
-    assert bodies[-1] == "message number 20"
+    assert bodies[0] == "message number 26"
+    assert bodies[-1] == "message number 45"
 
-    first_message = payload["items"][0]
+    # The last page carries the oldest messages, still in ascending order.
+    last_page = client.get("/api/telegram-users/42/messages?page=3")
+    assert len(last_page.json()["items"]) == 5
+    assert last_page.json()["items"][0]["body"] == "message number 1"
+    assert last_page.json()["items"][-1]["body"] == "message number 5"
+
+    first_message = last_page.json()["items"][0]
     assert first_message["direction"] == "inbound"
     assert len(first_message["events"]) == 2
     parent = next(event for event in first_message["events"] if event["parent_id"] is None)
@@ -347,9 +354,10 @@ async def test_user_messages_paginated_in_historical_order(client, session_facto
     assert child["data"] == {"exercise": "squats", "reps": 8}
     assert child["event_date"] == "2026-01-01"
 
-    last_page = client.get("/api/telegram-users/42/messages?page=3")
-    assert len(last_page.json()["items"]) == 5
-    assert last_page.json()["items"][-1]["body"] == "message number 45"
+    middle_page = client.get("/api/telegram-users/42/messages?page=2")
+    middle_bodies = [item["body"] for item in middle_page.json()["items"]]
+    assert middle_bodies[0] == "message number 6"
+    assert middle_bodies[-1] == "message number 25"
 
     unknown = client.get("/api/telegram-users/999/messages")
     assert unknown.status_code == 404

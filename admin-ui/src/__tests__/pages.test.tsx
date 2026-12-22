@@ -183,10 +183,64 @@ describe('UserDetailPage', () => {
     const urls = fetchMock.mock.calls.map((call) => String(call[0]));
     expect(urls).toContain('/api/telegram-users/42/messages?page=1');
 
+    // page numbering runs backwards through history: page 1 is the newest
+    // slice, so the backward-in-time navigation is disabled there
     const older = screen.getByRole('button', { name: /older/i });
     const newer = screen.getByRole('button', { name: /newer/i });
-    expect(older).toBeDisabled();
-    expect(newer).toBeEnabled();
+    const first = screen.getByRole('button', { name: /first/i });
+    const last = screen.getByRole('button', { name: /last/i });
+    expect(newer).toBeDisabled();
+    expect(first).toBeDisabled();
+    expect(older).toBeEnabled();
+    expect(last).toBeEnabled();
+  });
+
+  it('disables the forward-in-time navigation on the last page', async () => {
+    const pagePayload = {
+      items: [
+        {
+          telegram_message_id: 1,
+          direction: 'inbound',
+          body: 'oldest message',
+          sent_at: '2026-01-01T12:00:00Z',
+          status: 'ready',
+          events: [],
+        },
+      ],
+      page: 3,
+      pages: 3,
+      total: 45,
+      per_page: 20,
+    };
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = String(input);
+      if (url.includes('/messages')) {
+        return Promise.resolve(jsonResponse(pagePayload));
+      }
+      if (url.includes('/facts')) {
+        return Promise.resolve(jsonResponse([]));
+      }
+      if (url.includes('/reminders')) {
+        return Promise.resolve(jsonResponse([]));
+      }
+      return Promise.resolve(
+        jsonResponse({ id: 42, username: 'ada', first_name: null, last_name: null, blocked_at: null }),
+      );
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/users/42?page=3']}>
+        <Routes>
+          <Route path="/users/:userId" element={<UserDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('page 3 of 3')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /older/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /last/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /newer/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /first/i })).toBeEnabled();
   });
 
   it('truncates long messages and toggles expansion both ways', async () => {
