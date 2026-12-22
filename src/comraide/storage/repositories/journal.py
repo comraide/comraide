@@ -22,6 +22,7 @@ from comraide.core.domain.journal import (
     OngoingEvent,
     OutboundObservation,
     OwnedInboundMessage,
+    OwnedMessageRef,
     PendingMessage,
     RetryOutcome,
     command_name,
@@ -486,6 +487,29 @@ async def find_owned_inbound(
     )
 
 
+async def find_owned_message(
+    session: AsyncSession,
+    *,
+    user_id: int,
+    message_id: int,
+) -> OwnedMessageRef | None:
+    """One transcript row of any direction owned by the user, or None otherwise."""
+    row = (
+        await session.execute(
+            select(MessageRow.id, MessageRow.direction, MessageRow.in_reply_to_id)
+            .join(ChannelRow, ChannelRow.id == MessageRow.channel_id)
+            .where(MessageRow.id == message_id, ChannelRow.user_id == user_id)
+        )
+    ).first()
+    if row is None:
+        return None
+    return OwnedMessageRef(
+        message_id=row.id,
+        direction=Direction(row.direction),
+        in_reply_to_id=row.in_reply_to_id,
+    )
+
+
 async def delete_message_and_artifacts(session: AsyncSession, *, message_id: int) -> None:
     """Remove one message with everything its existence produced.
 
@@ -732,6 +756,14 @@ class SqlJournalRepository:
         return await find_owned_inbound(self._session, user_id=user_id, message_id=message_id)
 
     @_translates_persistence_errors
+    async def find_owned_message(
+        self,
+        *,
+        user_id: int,
+        message_id: int,
+    ) -> OwnedMessageRef | None:
+        return await find_owned_message(self._session, user_id=user_id, message_id=message_id)
+
     async def delete_message_and_artifacts(self, *, message_id: int) -> None:
         await delete_message_and_artifacts(self._session, message_id=message_id)
 

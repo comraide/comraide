@@ -19,6 +19,7 @@ from comraide.core.domain.journal import (
     OngoingEvent,
     OutboundObservation,
     OwnedInboundMessage,
+    OwnedMessageRef,
     PendingMessage,
 )
 from comraide.core.domain.memory import FactInput, UserFact
@@ -140,6 +141,15 @@ class JournalRepository(Protocol):
         message_id: int,
     ) -> OwnedInboundMessage | None:
         """One inbound row owned by the user, or None when absent or foreign."""
+        ...
+
+    async def find_owned_message(
+        self,
+        *,
+        user_id: int,
+        message_id: int,
+    ) -> OwnedMessageRef | None:
+        """One row of any direction owned by the user, or None when absent or foreign."""
         ...
 
     async def delete_message_and_artifacts(self, *, message_id: int) -> None:

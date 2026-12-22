@@ -134,6 +134,15 @@ class OwnedInboundMessage:
 
 
 @dataclass(frozen=True, slots=True)
+class OwnedMessageRef:
+    """Identity and linkage of one transcript row of any direction owned by the user."""
+
+    message_id: int
+    direction: Direction
+    in_reply_to_id: int | None
+
+
+@dataclass(frozen=True, slots=True)
 class AnswerReference:
     """The pipeline's delivered answer to one source message, keyed for editing."""
 

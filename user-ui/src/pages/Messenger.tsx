@@ -153,7 +153,7 @@ export function MessengerPage() {
   );
 
   const toggleActive = useCallback((message: TranscriptMessage) => {
-    if (!isTouchDevice() || message.direction !== 'inbound') {
+    if (!isTouchDevice()) {
       return;
     }
     setActiveId((current) => (current === message.id ? null : message.id));

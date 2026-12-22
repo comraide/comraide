@@ -203,10 +203,12 @@ async def delete_message(
     state: StateDep,
     message_id: int,
 ) -> Response:
-    """Remove one own inbound message with its answers and all artifacts.
+    """Remove one own message with everything its existence produced.
 
-    Events, reminders and the system's replies cascade with the row; a
-    completion already in flight discards itself through the conditional write.
+    Inbound rows cascade to their events, reminders, notifications and the
+    system's replies, and a completion in flight discards itself through the
+    conditional write. Independent outbound rows such as reminder notifications
+    delete on their own; answer rows are collected with their source instead.
     """
     deleted = await state.journal.delete_own_message(user_id=user_id, message_id=message_id)
     if not deleted:

@@ -51,7 +51,7 @@ function Spinner() {
 interface MessageActionsProps {
   visible: boolean;
   confirmingDelete: boolean;
-  onEdit: () => void;
+  onEdit?: () => void;
   onDeleteRequest: () => void;
   onDeleteConfirm: () => void;
   onDeleteCancel: () => void;
@@ -93,15 +93,17 @@ function EditDeleteButtons(props: MessageActionsProps) {
       onClick={(event) => event.stopPropagation()}
       className={`flex flex-col items-center gap-1 transition-opacity ${visibility}`}
     >
-      <button
-        type="button"
-        aria-label={t('webui.edit')}
-        title={t('webui.edit')}
-        onClick={props.onEdit}
-        className="rounded p-1 text-slate-300 hover:bg-emerald-800 hover:text-slate-100"
-      >
-        <PencilIcon />
-      </button>
+      {props.onEdit !== undefined && (
+        <button
+          type="button"
+          aria-label={t('webui.edit')}
+          title={t('webui.edit')}
+          onClick={props.onEdit}
+          className="rounded p-1 text-slate-300 hover:bg-emerald-800 hover:text-slate-100"
+        >
+          <PencilIcon />
+        </button>
+      )}
       <button
         type="button"
         aria-label={t('webui.delete')}
@@ -272,12 +274,19 @@ export function MessageBubble(props: MessageBubbleProps) {
     // that scheduled it, stuck to the top of the bubble in a darker shade of
     // the green user-message tint, clickable to jump to the source.
     const source = message.reminder_source;
+    // Independent system messages mirror the user's rows: the action column —
+    // delete only, there is nothing to edit in a system message — sits outside
+    // the bubble on the right and reveals on hover or tap exactly the same way.
     return (
       <div
         data-message-id={message.id}
-        className="group relative max-w-[80%] self-start rounded-2xl bg-slate-800 px-4 py-2 text-slate-200"
+        className="group flex max-w-[80%] items-stretch self-start"
       >
-        {source !== null && (
+        <div
+          onClick={props.onToggleActive}
+          className="relative min-w-0 flex-1 rounded-2xl bg-slate-800 px-4 py-2 text-slate-200"
+        >
+          {source !== null && (
           <button
             type="button"
             data-testid="reminder-reply-row"
@@ -285,18 +294,28 @@ export function MessageBubble(props: MessageBubbleProps) {
               event.stopPropagation();
               props.onReplyClick(source.id);
             }}
-            className="-mx-4 -mt-2 mb-1.5 flex items-center gap-2 rounded-t-2xl bg-emerald-950 px-3 py-1.5 text-left text-emerald-100/90 hover:bg-emerald-900"
+            className="-mx-4 -mt-2 mb-1.5 flex items-center gap-2 rounded-t-2xl bg-[#0c1714] px-3 py-1.5 text-left text-emerald-100/80 hover:bg-[#142420]"
           >
             <ReplyIcon />
             <span className="line-clamp-2 text-xs">{source.body}</span>
           </button>
         )}
-        <CornerAdaptiveContent
-          time={formatInstant(message.sent_at, locale)}
-          showSpinner={false}
-          body={message.body}
-          large={false}
-        />
+          <CornerAdaptiveContent
+            time={formatInstant(message.sent_at, locale)}
+            showSpinner={false}
+            body={message.body}
+            large={false}
+          />
+        </div>
+        <div className="flex w-7 shrink-0 flex-col items-center pt-1.5 pl-1">
+          <EditDeleteButtons
+            visible={props.active}
+            confirmingDelete={props.confirmingDelete}
+            onDeleteRequest={props.onDeleteRequest}
+            onDeleteConfirm={props.onDeleteConfirm}
+            onDeleteCancel={props.onDeleteCancel}
+          />
+        </div>
       </div>
     );
   }

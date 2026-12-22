@@ -15,6 +15,7 @@ from comraide.core.application.processing import PendingProcessor
 from comraide.core.application.replies import ReplyService
 from comraide.core.domain.journal import (
     CallbackObservation,
+    Direction,
     InboundObservation,
     InboundUpsertResult,
 )
@@ -62,17 +63,22 @@ class JournalApplication:
             await self._processor.drain_pending()
 
     async def delete_own_message(self, *, user_id: int, message_id: int) -> bool:
-        """Remove one of the user's own inbound messages with all its artifacts.
+        """Remove one of the user's own messages with everything its existence produced.
 
-        Events and reminders cascade with the row; delivered notifications of
-        the message's reminders and the system's answers are collected with it.
-        A completion already in flight discards itself because the conditional
-        write can no longer match the deleted row. Returns False when the
-        message does not exist or belongs to someone else.
+        Inbound rows cascade to their events and reminders, the delivered
+        notifications of those reminders and the system's answers; a completion
+        already in flight discards itself because the conditional write can no
+        longer match the deleted row. Independent outbound rows such as reminder
+        notifications delete on their own, while answer rows are never deleted
+        directly — they are collected with their source message. Returns False
+        when the message does not exist, belongs to someone else or is an answer.
         """
         async with self._uow_factory() as uow:
-            owned = await uow.journal.find_owned_inbound(user_id=user_id, message_id=message_id)
-            if owned is None:
+            owned = await uow.journal.find_owned_message(user_id=user_id, message_id=message_id)
+            deletable = owned is not None and (
+                owned.direction is Direction.INBOUND or owned.in_reply_to_id is None
+            )
+            if not deletable:
                 await uow.rollback()
                 return False
             await uow.journal.delete_message_and_artifacts(message_id=message_id)

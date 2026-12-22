@@ -696,6 +696,105 @@ async def test_delete_removes_message_answers_and_artifacts(
 
 
 @pytest.mark.asyncio
+async def test_delete_independent_outbound_row(
+    client: TestClient,
+    fake_oidc: FakeOidcClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    # a reminder notification is an independent outbound row: it deletes on its
+    # own while the reminder it references keeps living
+    message_id = await seed_web_message(session_factory)
+    complete_sign_in(client, fake_oidc, 42)
+
+    async with session_factory() as session:
+        channel = await session.scalar(
+            select(ChannelRow).where(ChannelRow.user_id == 42, ChannelRow.type == "web")
+        )
+        assert channel is not None
+        sent = datetime(2026, 1, 1, 12, 1, tzinfo=UTC)
+        session.add(
+            ReminderRow(
+                message_id=message_id,
+                user_id=42,
+                body="stretch",
+                cron=None,
+                next_fire_at=datetime(2026, 1, 2, 12, 0, tzinfo=UTC),
+                timezone="UTC",
+                status="active",
+            )
+        )
+        await session.flush()
+        reminder = await session.scalar(select(ReminderRow))
+        assert reminder is not None
+        notification = MessageRow(
+            channel_id=channel.id,
+            external_id=9002,
+            direction="outbound",
+            body="Reminder: stretch",
+            sent_at=sent,
+            source_changed_at=sent,
+            last_update_id=None,
+            timezone="UTC",
+            status="ignored",
+            generation=1,
+            reminder_id=reminder.id,
+        )
+        session.add(notification)
+        await session.commit()
+        notification_id = notification.id
+
+    response = client.delete(f"/api/messages/{notification_id}")
+    assert response.status_code == 204, response.text
+
+    async with session_factory() as session:
+        assert await session.get(MessageRow, notification_id) is None
+        # the reminder survives: notifications are artifacts of it, not owners
+        assert await session.scalar(select(ReminderRow)) is not None
+        # the source message is untouched as well
+        assert await session.get(MessageRow, message_id) is not None
+
+
+@pytest.mark.asyncio
+async def test_delete_answer_row_is_not_found(
+    client: TestClient,
+    fake_oidc: FakeOidcClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    # answer rows are never deleted directly: they are artifacts collected
+    # with their source message
+    message_id = await seed_web_message(session_factory)
+    complete_sign_in(client, fake_oidc, 42)
+
+    async with session_factory() as session:
+        channel = await session.scalar(
+            select(ChannelRow).where(ChannelRow.user_id == 42, ChannelRow.type == "web")
+        )
+        assert channel is not None
+        sent = datetime(2026, 1, 1, 12, 1, tzinfo=UTC)
+        answer = MessageRow(
+            channel_id=channel.id,
+            external_id=9003,
+            direction="outbound",
+            body="Logged: running",
+            sent_at=sent,
+            source_changed_at=sent,
+            last_update_id=None,
+            timezone="UTC",
+            status="ignored",
+            generation=1,
+            in_reply_to_id=message_id,
+        )
+        session.add(answer)
+        await session.commit()
+        answer_id = answer.id
+
+    assert client.delete(f"/api/messages/{answer_id}").status_code == 404
+
+    async with session_factory() as session:
+        assert await session.get(MessageRow, answer_id) is not None
+
+
+@pytest.mark.asyncio
 async def test_delete_foreign_or_missing_message_is_not_found(
     client: TestClient,
     fake_oidc: FakeOidcClient,

@@ -440,8 +440,10 @@ describe('MessengerPage', () => {
 
     const row = await screen.findByTestId('reminder-reply-row');
     expect(row).toHaveTextContent('remind me to stretch every morning');
-    // same green tint family as the user bubbles but darker
-    expect(row.className).toContain('bg-emerald-950');
+    // same hue family as the user bubbles but much darker and desaturated,
+    // so the row never reads as one of the user's own messages
+    expect(row.className).toContain('bg-[#0c1714]');
+    expect(row.className).not.toContain('bg-emerald-900');
   });
 
   it('scrolls to the source with a blink when it is already loaded', async () => {
@@ -498,6 +500,60 @@ describe('MessengerPage', () => {
     await waitFor(() => expect(scrollSpy).toHaveBeenCalled());
     const target = document.querySelector('[data-message-id="5"]');
     expect(target?.classList.contains('message-blink')).toBe(true);
+  });
+
+  it('deletes an independent notification through the right-side column', async () => {
+    const deleted: string[] = [];
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (url === '/api/auth/me') {
+        return Promise.resolve(jsonResponse(userPayload));
+      }
+      if (url === '/api/messages') {
+        return Promise.resolve(
+          jsonResponse([
+            {
+              id: 50,
+              direction: 'outbound',
+              body: 'Reminder: stretch',
+              sent_at: '2026-01-01T13:00:00Z',
+              channel_type: 'telegram',
+              status: 'ignored',
+              in_reply_to_id: null,
+              source_changed_at: '2026-01-01T13:00:00Z',
+              reminder_source: { id: 6, body: 'remind me to stretch' },
+            },
+          ]),
+        );
+      }
+      if (url === '/api/messages/50' && init?.method === 'DELETE') {
+        deleted.push(url);
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      return Promise.resolve(jsonResponse([]));
+    });
+
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <MessengerPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    await screen.findByText('Reminder: stretch');
+    // delete only — a system message has nothing to edit
+    const deleteButton = screen.getByRole('button', { name: /delete/i });
+    expect(deleteButton.closest('[data-message-id="50"]')).not.toBeNull();
+    expect(screen.queryByRole('button', { name: /edit/i })).not.toBeInTheDocument();
+
+    fireEvent.click(deleteButton);
+    const confirm = await screen.findByRole('button', { name: /yes/i });
+    fireEvent.click(confirm);
+
+    await waitFor(() => expect(screen.queryByText('Reminder: stretch')).not.toBeInTheDocument());
+    expect(deleted).toEqual(['/api/messages/50']);
   });
 
   it('loads the source window with seam buttons when it is not loaded', async () => {
