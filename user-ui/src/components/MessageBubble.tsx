@@ -462,18 +462,37 @@ export function EventGroupBubble(props: EventGroupBubbleProps) {
   if (root === undefined) {
     return null;
   }
+  const hasAnswers = answeredParts.length > 0;
 
   return (
     <div
       data-message-id={root.id}
       data-testid="event-group"
-      className="flex w-full items-stretch self-end"
+      className="flex w-full flex-col self-end"
     >
-      <div className="min-w-0 flex-1 overflow-hidden rounded-2xl">
-        {props.parts.map((part, index) => {
-          const message = part.message;
-          return (
-            <div key={message.id}>
+      {props.parts.map((part, index) => {
+        const message = part.message;
+        const rounding = [
+          index === 0 ? 'rounded-t-2xl' : '',
+          index === props.parts.length - 1 && !hasAnswers ? 'rounded-b-2xl' : '',
+        ]
+          .filter(Boolean)
+          .join(' ');
+        return (
+          <div key={message.id} className="group flex items-stretch">
+            <div className="flex w-7 shrink-0 flex-col items-center pt-1.5 pr-1">
+              <EditDeleteButtons
+                visible={props.activeId === message.id}
+                confirmingDelete={props.confirmingDeleteId === message.id}
+                onEdit={() => props.onEditStart(message)}
+                onDeleteRequest={() => props.onDeleteRequest(message)}
+                onDeleteConfirm={() => props.onDeleteConfirm(message)}
+                onDeleteCancel={props.onDeleteCancel}
+              />
+            </div>
+            <div
+              className={`min-w-0 flex-1 overflow-hidden bg-emerald-900/60 text-slate-100 ${rounding}`}
+            >
               {index > 0 && (
                 <div
                   aria-hidden="true"
@@ -481,50 +500,36 @@ export function EventGroupBubble(props: EventGroupBubbleProps) {
                   className="h-px bg-slate-950"
                 />
               )}
-              <div className="group flex items-stretch bg-emerald-900/60 text-slate-100">
-                <div className="flex w-7 shrink-0 flex-col items-center pt-1.5 pl-1">
-                  <EditDeleteButtons
-                    visible={props.activeId === message.id}
-                    confirmingDelete={props.confirmingDeleteId === message.id}
-                    onEdit={() => props.onEditStart(message)}
-                    onDeleteRequest={() => props.onDeleteRequest(message)}
-                    onDeleteConfirm={() => props.onDeleteConfirm(message)}
-                    onDeleteCancel={props.onDeleteCancel}
+              <div
+                data-message-id={message.id}
+                data-testid="event-group-source"
+                onClick={() => props.onToggleActive(message)}
+                className="px-3 py-2"
+              >
+                {props.editingId === message.id ? (
+                  <EditForm
+                    editDraft={props.editDraft}
+                    onEditDraftChange={props.onEditDraftChange}
+                    onEditCancel={props.onEditCancel}
+                    onEditSave={props.onEditSave}
                   />
-                </div>
-                <div
-                  data-message-id={message.id}
-                  data-testid="event-group-source"
-                  onClick={() => props.onToggleActive(message)}
-                  className="min-w-0 flex-1 px-3 py-2"
-                >
-                  {props.editingId === message.id ? (
-                    <EditForm
-                      editDraft={props.editDraft}
-                      onEditDraftChange={props.onEditDraftChange}
-                      onEditCancel={props.onEditCancel}
-                      onEditSave={props.onEditSave}
-                    />
-                  ) : (
-                    <CornerAdaptiveContent
-                      time={formatInstant(message.sent_at, locale)}
-                      showSpinner={part.answer === null}
-                      body={message.body}
-                      large
-                    />
-                  )}
-                </div>
+                ) : (
+                  <CornerAdaptiveContent
+                    time={formatInstant(message.sent_at, locale)}
+                    showSpinner={part.answer === null}
+                    body={message.body}
+                    large
+                  />
+                )}
               </div>
             </div>
-          );
-        })}
-        {answeredParts.length > 0 && (
-          <>
-            <div
-              aria-hidden="true"
-              data-testid="event-group-section-separator"
-              className="h-1 bg-slate-950"
-            />
+          </div>
+        );
+      })}
+      {hasAnswers && (
+        <div className="flex items-stretch">
+          <div aria-hidden="true" className="w-7 shrink-0 pr-1" />
+          <div className="min-w-0 flex-1 overflow-hidden rounded-b-2xl">
             {answeredParts.map((part, index) => {
               const answer = part.answer;
               return (
@@ -545,9 +550,9 @@ export function EventGroupBubble(props: EventGroupBubbleProps) {
                 </div>
               );
             })}
-          </>
-        )}
-      </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

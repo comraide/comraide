@@ -187,6 +187,11 @@ describe('MessengerPage', () => {
       expect.stringContaining('Bench press 60kg 4x8'),
       expect.stringContaining('Squats 80kg 4x8'),
     ]);
+    const editButtons = within(group).getAllByLabelText('Edit');
+    expect(editButtons).toHaveLength(3);
+    for (const button of editButtons) {
+      expect(button.closest('[data-testid="event-group-source"]')).toBeNull();
+    }
     const answers = within(group).getAllByTestId('event-group-answer');
     expect(answers.map((element) => element.textContent)).toEqual([
       'Saved: workout',
@@ -194,7 +199,7 @@ describe('MessengerPage', () => {
       'Saved: workout, squats',
     ]);
     expect(within(group).getAllByTestId('event-group-source-separator')).toHaveLength(2);
-    expect(within(group).getByTestId('event-group-section-separator')).toBeInTheDocument();
+    expect(within(group).queryByTestId('event-group-section-separator')).not.toBeInTheDocument();
     expect(within(group).getAllByTestId('event-group-answer-separator')).toHaveLength(2);
     expect(within(group).queryByText('An unrelated note')).not.toBeInTheDocument();
 

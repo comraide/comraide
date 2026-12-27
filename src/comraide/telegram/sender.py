@@ -6,6 +6,8 @@ chat id. Interactive operations map the channel-generic interaction idioms
 onto Telegram callback queries and message edits.
 """
 
+import logging
+import zlib
 from datetime import UTC
 
 from aiogram import Bot
@@ -20,6 +22,24 @@ from comraide.core.domain.ports import (
     SentMessageInfo,
 )
 from comraide.telegram.widgets import widget_document, widget_state_data
+
+logger = logging.getLogger(__name__)
+
+
+def _log_telegram_failure(
+    operation: str,
+    exc: TelegramAPIError,
+    context: dict[str, object],
+) -> None:
+    details = " ".join(f"{key}={value}" for key, value in context.items())
+    logger.exception(
+        "telegram %s failed: %s: %s api_method=%s %s",
+        operation,
+        type(exc).__name__,
+        exc,
+        type(exc.method).__name__,
+        details,
+    )
 
 
 def _aiogram_markup(keyboard: KeyboardRows) -> InlineKeyboardMarkup:
@@ -46,8 +66,9 @@ class AiogramTelegramSender:
     ) -> SentMessageInfo:
         chat_id = self._telegram_chat_id(channel_type, channel_external_id)
         chat_data = widget_state_data(rich) if rich is not None else None
+        widget_html = widget_document(rich) if rich is not None and chat_data is not None else None
         try:
-            if rich is not None and chat_data is not None:
+            if widget_html is not None and chat_data is not None:
                 # Richly presented messages go out as widgets: the fixed document
                 # embeds the template and the chat state carries the dynamic
                 # values, so a later state edit re-renders the delivered message.
@@ -56,7 +77,7 @@ class AiogramTelegramSender:
                 # for the widget limit degrades to the plain text delivery.
                 message = await self._bot.send_widget(
                     chat_id=chat_id,
-                    html=widget_document(rich),
+                    html=widget_html,
                     chat_data=chat_data,
                     caption=text,
                     reply_markup=_aiogram_markup(keyboard) if keyboard is not None else None,
@@ -68,6 +89,23 @@ class AiogramTelegramSender:
                     reply_markup=_aiogram_markup(keyboard) if keyboard is not None else None,
                 )
         except TelegramAPIError as exc:
+            document_bytes = widget_html.encode("utf-8") if widget_html is not None else b""
+            state_keys = ",".join(sorted(rich.state)) if rich is not None else "-"
+            zlib9_bytes = len(zlib.compress(document_bytes, 9)) if document_bytes else 0
+            _log_telegram_failure(
+                "send",
+                exc,
+                {
+                    "chat_id":               chat_id,
+                    "mode":                  "widget" if widget_html is not None else "plain",
+                    "caption_chars":         len(text),
+                    "keyboard_rows":         len(keyboard or ()),
+                    "rich_state_keys":       state_keys,
+                    "widget_document_bytes": len(document_bytes),
+                    "widget_zlib9_bytes":    zlib9_bytes,
+                    "widget_state_bytes":    len(chat_data.encode("utf-8")) if chat_data else 0,
+                },
+            )
             raise DeliveryError("telegram_send_failed") from exc
         sent_at = message.date
         if sent_at.tzinfo is None:
@@ -85,6 +123,14 @@ class AiogramTelegramSender:
                 text=text,
             )
         except TelegramAPIError as exc:
+            _log_telegram_failure(
+                "callback answer",
+                exc,
+                {
+                    "interaction_id_chars": len(interaction_id),
+                    "text_chars":           len(text),
+                },
+            )
             raise DeliveryError("telegram_callback_answer_failed") from exc
 
     async def edit_message_text(
@@ -109,8 +155,28 @@ class AiogramTelegramSender:
                 # Reprocessing can reproduce the identical confirmation; the
                 # desired end state already holds, so the edit is a success.
                 return
+            _log_telegram_failure(
+                "message edit",
+                exc,
+                {
+                    "chat_id":       chat_id,
+                    "message_id":    message_external_id,
+                    "text_chars":    len(text),
+                    "keyboard_rows": len(keyboard or ()),
+                },
+            )
             raise DeliveryError("telegram_message_edit_failed") from exc
         except TelegramAPIError as exc:
+            _log_telegram_failure(
+                "message edit",
+                exc,
+                {
+                    "chat_id":       chat_id,
+                    "message_id":    message_external_id,
+                    "text_chars":    len(text),
+                    "keyboard_rows": len(keyboard or ()),
+                },
+            )
             raise DeliveryError("telegram_message_edit_failed") from exc
 
     @staticmethod
