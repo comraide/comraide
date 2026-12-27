@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { TranscriptMessage } from '../api';
+import type { GroupedMessagePart } from '../transcriptItems';
 import { useI18n } from '../i18n';
 
 // Inside-message rendering carries the clock time only: the calendar date is
@@ -212,9 +213,44 @@ function CornerAdaptiveContent(props: {
   );
 }
 
+function EditForm(props: {
+  editDraft: string;
+  onEditDraftChange: (value: string) => void;
+  onEditCancel: () => void;
+  onEditSave: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div onClick={(event) => event.stopPropagation()} className="flex flex-col gap-2">
+      <textarea
+        value={props.editDraft}
+        onChange={(event) => props.onEditDraftChange(event.target.value)}
+        rows={3}
+        className="w-full resize-y rounded-md border border-slate-600 bg-slate-900 px-2 py-1 text-lg text-slate-100 focus:border-emerald-500 focus:outline-none"
+      />
+      <div className="flex justify-end gap-2">
+        <button
+          type="button"
+          onClick={props.onEditCancel}
+          className="rounded-md border border-slate-600 px-2 py-1 text-xs text-slate-300 hover:bg-slate-700"
+        >
+          {t('webui.cancel')}
+        </button>
+        <button
+          type="button"
+          onClick={props.onEditSave}
+          disabled={!props.editDraft.trim()}
+          className="rounded-md bg-emerald-700 px-2 py-1 text-xs text-slate-100 hover:bg-emerald-600 disabled:opacity-50"
+        >
+          {t('webui.save')}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function MessageBubble(props: MessageBubbleProps) {
   const { locale } = useI18n();
-  const { t } = useI18n();
   const { message, answer } = props;
   const inbound = message.direction === 'inbound';
 
@@ -334,31 +370,12 @@ export function MessageBubble(props: MessageBubbleProps) {
   }
 
   const editForm = (
-    <div onClick={(event) => event.stopPropagation()} className="flex flex-col gap-2">
-      <textarea
-        value={props.editDraft}
-        onChange={(event) => props.onEditDraftChange(event.target.value)}
-        rows={3}
-        className="w-full resize-y rounded-md border border-slate-600 bg-slate-900 px-2 py-1 text-lg text-slate-100 focus:border-emerald-500 focus:outline-none"
-      />
-      <div className="flex justify-end gap-2">
-        <button
-          type="button"
-          onClick={props.onEditCancel}
-          className="rounded-md border border-slate-600 px-2 py-1 text-xs text-slate-300 hover:bg-slate-700"
-        >
-          {t('webui.cancel')}
-        </button>
-        <button
-          type="button"
-          onClick={props.onEditSave}
-          disabled={!props.editDraft.trim()}
-          className="rounded-md bg-emerald-700 px-2 py-1 text-xs text-slate-100 hover:bg-emerald-600 disabled:opacity-50"
-        >
-          {t('webui.save')}
-        </button>
-      </div>
-    </div>
+    <EditForm
+      editDraft={props.editDraft}
+      onEditDraftChange={props.onEditDraftChange}
+      onEditCancel={props.onEditCancel}
+      onEditSave={props.onEditSave}
+    />
   );
 
   // The action column lives outside the bubble on its left, while the waiting
@@ -415,6 +432,121 @@ export function MessageBubble(props: MessageBubbleProps) {
             )}
           </div>
         </div>
+      </div>
+    </div>
+  );
+}
+
+export interface EventGroupBubbleProps {
+  parts: GroupedMessagePart[];
+  editingId: number | null;
+  editDraft: string;
+  activeId: number | null;
+  confirmingDeleteId: number | null;
+  onToggleActive: (message: TranscriptMessage) => void;
+  onEditDraftChange: (value: string) => void;
+  onEditStart: (message: TranscriptMessage) => void;
+  onEditCancel: () => void;
+  onEditSave: () => void;
+  onDeleteRequest: (message: TranscriptMessage) => void;
+  onDeleteConfirm: (message: TranscriptMessage) => void;
+  onDeleteCancel: () => void;
+}
+
+export function EventGroupBubble(props: EventGroupBubbleProps) {
+  const { locale } = useI18n();
+  const answeredParts = props.parts.filter(
+    (part): part is GroupedMessagePart & { answer: TranscriptMessage } => part.answer !== null,
+  );
+  const root = props.parts[0]?.message;
+  if (root === undefined) {
+    return null;
+  }
+
+  return (
+    <div
+      data-message-id={root.id}
+      data-testid="event-group"
+      className="flex w-full items-stretch self-end"
+    >
+      <div className="min-w-0 flex-1 overflow-hidden rounded-2xl">
+        {props.parts.map((part, index) => {
+          const message = part.message;
+          return (
+            <div key={message.id}>
+              {index > 0 && (
+                <div
+                  aria-hidden="true"
+                  data-testid="event-group-source-separator"
+                  className="h-px bg-slate-950"
+                />
+              )}
+              <div className="group flex items-stretch bg-emerald-900/60 text-slate-100">
+                <div className="flex w-7 shrink-0 flex-col items-center pt-1.5 pl-1">
+                  <EditDeleteButtons
+                    visible={props.activeId === message.id}
+                    confirmingDelete={props.confirmingDeleteId === message.id}
+                    onEdit={() => props.onEditStart(message)}
+                    onDeleteRequest={() => props.onDeleteRequest(message)}
+                    onDeleteConfirm={() => props.onDeleteConfirm(message)}
+                    onDeleteCancel={props.onDeleteCancel}
+                  />
+                </div>
+                <div
+                  data-message-id={message.id}
+                  data-testid="event-group-source"
+                  onClick={() => props.onToggleActive(message)}
+                  className="min-w-0 flex-1 px-3 py-2"
+                >
+                  {props.editingId === message.id ? (
+                    <EditForm
+                      editDraft={props.editDraft}
+                      onEditDraftChange={props.onEditDraftChange}
+                      onEditCancel={props.onEditCancel}
+                      onEditSave={props.onEditSave}
+                    />
+                  ) : (
+                    <CornerAdaptiveContent
+                      time={formatInstant(message.sent_at, locale)}
+                      showSpinner={part.answer === null}
+                      body={message.body}
+                      large
+                    />
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })}
+        {answeredParts.length > 0 && (
+          <>
+            <div
+              aria-hidden="true"
+              data-testid="event-group-section-separator"
+              className="h-1 bg-slate-950"
+            />
+            {answeredParts.map((part, index) => {
+              const answer = part.answer;
+              return (
+                <div key={answer.id}>
+                  {index > 0 && (
+                    <div
+                      aria-hidden="true"
+                      data-testid="event-group-answer-separator"
+                      className="h-px bg-slate-700"
+                    />
+                  )}
+                  <div
+                    data-testid="event-group-answer"
+                    className="bg-slate-800 px-4 py-2 text-slate-200"
+                  >
+                    <p className="whitespace-pre-wrap text-sm">{answer.body}</p>
+                  </div>
+                </div>
+              );
+            })}
+          </>
+        )}
       </div>
     </div>
   );

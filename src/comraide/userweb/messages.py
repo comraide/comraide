@@ -51,6 +51,8 @@ def _transcript_out(row: TranscriptMessage, *, locale: str) -> TranscriptMessage
             ReminderSourceOut(id=source.id, body=source.body) if source is not None else None
         ),
         html=_rendered_html(row, locale=locale),
+        event_parent_message_id=row.event_parent_message_id,
+        event_child_message_ids=list(row.event_child_message_ids),
     )
 
 

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { AuthProvider } from '../auth';
@@ -141,6 +141,67 @@ describe('MessengerPage', () => {
     expect(rollout.contains(merged)).toBe(true);
     // the time inside the message is clock-only: no date month anywhere
     expect(bubble.textContent).not.toContain('Jan');
+  });
+
+  it('renders parent and continuation messages as one separated sources-then-answers block', async () => {
+    const ascending = [
+      transcriptRow(1, {
+        body: 'Started the workout',
+        event_child_message_ids: [3, 4],
+      }),
+      transcriptRow(2, { body: 'An unrelated note' }),
+      transcriptRow(3, {
+        body: 'Bench press 60kg 4x8',
+        event_parent_message_id: 1,
+      }),
+      transcriptRow(4, {
+        body: 'Squats 80kg 4x8',
+        event_parent_message_id: 1,
+      }),
+      transcriptRow(5, {
+        direction: 'outbound',
+        body: 'Saved: workout',
+        in_reply_to_id: 1,
+      }),
+      transcriptRow(6, {
+        direction: 'outbound',
+        body: 'Saved: workout, bench press',
+        in_reply_to_id: 3,
+      }),
+      transcriptRow(7, {
+        direction: 'outbound',
+        body: 'Saved: workout, squats',
+        in_reply_to_id: 4,
+      }),
+    ];
+    mockTranscriptApi((url) =>
+      url === '/api/messages' ? jsonResponse([...ascending].reverse()) : null,
+    );
+
+    renderMessenger();
+
+    const group = await screen.findByTestId('event-group');
+    const sources = within(group).getAllByTestId('event-group-source');
+    expect(sources.map((element) => element.textContent)).toEqual([
+      expect.stringContaining('Started the workout'),
+      expect.stringContaining('Bench press 60kg 4x8'),
+      expect.stringContaining('Squats 80kg 4x8'),
+    ]);
+    const answers = within(group).getAllByTestId('event-group-answer');
+    expect(answers.map((element) => element.textContent)).toEqual([
+      'Saved: workout',
+      'Saved: workout, bench press',
+      'Saved: workout, squats',
+    ]);
+    expect(within(group).getAllByTestId('event-group-source-separator')).toHaveLength(2);
+    expect(within(group).getByTestId('event-group-section-separator')).toBeInTheDocument();
+    expect(within(group).getAllByTestId('event-group-answer-separator')).toHaveLength(2);
+    expect(within(group).queryByText('An unrelated note')).not.toBeInTheDocument();
+
+    const unrelated = screen.getByText('An unrelated note');
+    expect(
+      group.compareDocumentPosition(unrelated) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it('shows a spinner beside an unanswered message and hides it once answered', async () => {
@@ -1021,6 +1082,64 @@ describe('MessengerPage polling merge', () => {
       vi.useRealTimers();
     }
   });
+
+  it('moves a continuation message into its parent block when extraction links it', async () => {
+    vi.useFakeTimers();
+    try {
+      const initialAscending = [
+        transcriptRow(1, { body: 'Started the workout' }),
+        transcriptRow(2, {
+          direction: 'outbound',
+          body: 'Saved: workout',
+          in_reply_to_id: 1,
+        }),
+        transcriptRow(3, { body: 'Squats 80kg 4x8', status: 'pending' }),
+      ];
+      const pollRows = [
+        transcriptRow(1, {
+          body: 'Started the workout',
+          event_child_message_ids: [3],
+        }),
+        transcriptRow(3, {
+          body: 'Squats 80kg 4x8',
+          status: 'ready',
+          event_parent_message_id: 1,
+        }),
+        transcriptRow(4, {
+          direction: 'outbound',
+          body: 'Saved: workout, squats',
+          in_reply_to_id: 3,
+        }),
+      ];
+      mockTranscriptApi((url) => {
+        if (url === '/api/messages') {
+          return jsonResponse([...initialAscending].reverse());
+        }
+        if (url.startsWith('/api/messages?after_id=')) {
+          return jsonResponse(pollRows);
+        }
+        return null;
+      });
+
+      renderMessenger();
+      await vi.waitFor(() => expect(screen.getByText('Squats 80kg 4x8')).toBeInTheDocument());
+      expect(screen.queryByTestId('event-group')).not.toBeInTheDocument();
+
+      await vi.advanceTimersByTimeAsync(4000);
+
+      await vi.waitFor(() => expect(screen.getByTestId('event-group')).toBeInTheDocument());
+      const group = screen.getByTestId('event-group');
+      const sources = within(group).getAllByTestId('event-group-source');
+      expect(sources.map((element) => element.textContent)).toEqual([
+        expect.stringContaining('Started the workout'),
+        expect.stringContaining('Squats 80kg 4x8'),
+      ]);
+      expect(within(group).getByText('Saved: workout')).toBeInTheDocument();
+      expect(within(group).getByText('Saved: workout, squats')).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('MessengerPage bottom pinning', () => {
@@ -1295,6 +1414,57 @@ describe('buildTranscriptItems', () => {
     }
   });
 
+  it('groups cross-message event children at their parent outside chronological order', () => {
+    const parent = {
+      ...fixtureMessage(1, new Date(2026, 11, 21, 9)),
+      event_child_message_ids: [3, 4],
+    };
+    const unrelated = fixtureMessage(2, new Date(2026, 11, 21, 9, 10));
+    const firstChild = {
+      ...fixtureMessage(3, new Date(2026, 11, 21, 9, 20)),
+      event_parent_message_id: 1,
+    };
+    const secondChild = {
+      ...fixtureMessage(4, new Date(2026, 11, 21, 9, 30)),
+      event_parent_message_id: 1,
+    };
+    const answers = [1, 3, 4].map((origin, index) => ({
+      ...fixtureMessage(10 + index, new Date(2026, 11, 21, 9, 40 + index), 'outbound'),
+      in_reply_to_id: origin,
+    }));
+    const items = buildTranscriptItems(
+      [parent, unrelated, firstChild, secondChild, ...answers],
+      'en',
+      'Today',
+      'Nothing here yet.',
+      now,
+    );
+
+    const groups = items.filter((item) => item.kind === 'event-group');
+    expect(groups).toHaveLength(1);
+    const group = groups[0];
+    if (group.kind === 'event-group') {
+      expect(group.parts.map((part) => part.message.id)).toEqual([1, 3, 4]);
+      expect(group.parts.map((part) => part.answer?.in_reply_to_id)).toEqual([1, 3, 4]);
+    }
+    const standalone = items.filter((item) => item.kind === 'message');
+    expect(standalone).toHaveLength(1);
+    if (standalone[0].kind === 'message') {
+      expect(standalone[0].message.id).toBe(2);
+    }
+  });
+
+  it('keeps a child standalone while its parent is outside the loaded window', () => {
+    const child = {
+      ...fixtureMessage(3, new Date(2026, 11, 21, 9, 20)),
+      event_parent_message_id: 1,
+    };
+    const items = buildTranscriptItems([child], 'en', 'Today', 'Nothing here yet.', now);
+    const rows = items.filter((item) => item.kind === 'message');
+    expect(rows).toHaveLength(1);
+    expect(items.some((item) => item.kind === 'event-group')).toBe(false);
+  });
+
   it('inserts a header wherever the day changes and not within one day', () => {
     const items = buildTranscriptItems(
       [
@@ -1434,6 +1604,45 @@ function transcriptRow(id: number, overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
 }
+
+describe('useTranscript event hierarchy merges', () => {
+  it('clears a stale child link when the parent no longer lists that child', async () => {
+    vi.useFakeTimers();
+    try {
+      const parent = transcriptRow(1, { event_child_message_ids: [2] });
+      const child = transcriptRow(2, { event_parent_message_id: 1 });
+      const detachedParent = transcriptRow(1, {
+        event_child_message_ids: [],
+        source_changed_at: '2026-01-01T13:00:00.000Z',
+      });
+      const fetchMock = vi.spyOn(globalThis, 'fetch');
+      fetchMock.mockImplementation((input) => {
+        const url = String(input);
+        if (url === '/api/messages') {
+          return Promise.resolve(jsonResponse([child, parent]));
+        }
+        if (url.startsWith('/api/messages?after_id=')) {
+          return Promise.resolve(jsonResponse([detachedParent]));
+        }
+        return Promise.resolve(jsonResponse([]));
+      });
+
+      const { result } = renderHook(() => useTranscript());
+      await vi.waitFor(() => expect(result.current.loading).toBe(false));
+      expect(result.current.messages.find((row) => row.id === 2)?.event_parent_message_id).toBe(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+
+      expect(
+        result.current.messages.find((row) => row.id === 2)?.event_parent_message_id ?? null,
+      ).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe('useTranscript islands', () => {
   function mockFetchRoutes(routes: Record<string, unknown>) {

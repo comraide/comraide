@@ -1,6 +1,6 @@
 """Integration tests of the user-facing web interface: sign-in, sessions, transcript."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -336,6 +336,76 @@ async def seed_transcript(
     return ids
 
 
+async def seed_event_group(
+    session_factory: async_sessionmaker[AsyncSession],
+    *,
+    user_id: int = 42,
+    filler_count: int = 0,
+) -> tuple[int, list[int], list[int]]:
+    """One ongoing parent message, two continuation messages and unrelated rows."""
+    async with session_factory() as session:
+        session.add(UserRow(id=user_id, language_code="en"))
+        await session.flush()
+        channel = ChannelRow(user_id=user_id, type="telegram", external_id=user_id)
+        session.add(channel)
+        await session.flush()
+        sent = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+
+        def inbound(external_id: int, body: str) -> MessageRow:
+            return MessageRow(
+                channel_id=channel.id,
+                external_id=external_id,
+                direction="inbound",
+                body=body,
+                sent_at=sent,
+                source_changed_at=sent,
+                last_update_id=external_id,
+                timezone="UTC",
+                status="ready",
+                generation=1,
+            )
+
+        parent = inbound(1000, "Started a workout")
+        session.add(parent)
+        await session.flush()
+        children = [
+            inbound(1001, "Bench press 60kg 4x8"),
+            inbound(1002, "Squats 80kg 4x8"),
+        ]
+        session.add_all(children)
+        await session.flush()
+        filler_ids = []
+        for index in range(filler_count):
+            filler = inbound(1100 + index, f"unrelated {index}")
+            session.add(filler)
+            await session.flush()
+            filler_ids.append(filler.id)
+
+        parent_event = EventRow(
+            message_id=parent.id,
+            parent_id=None,
+            tags=["workout"],
+            event_date=date(2026, 1, 1),
+            data={},
+            started_at=sent,
+            finish_label="Finish workout",
+        )
+        session.add(parent_event)
+        await session.flush()
+        for child, tag in zip(children, ["bench-press", "squats"], strict=True):
+            session.add(
+                EventRow(
+                    message_id=child.id,
+                    parent_id=parent_event.id,
+                    tags=["workout", tag],
+                    event_date=date(2026, 1, 1),
+                    data={"exercise": tag},
+                )
+            )
+        await session.commit()
+        return parent.id, [child.id for child in children], filler_ids
+
+
 @pytest.mark.asyncio
 async def test_transcript_requires_authentication(client: TestClient) -> None:
     assert client.get("/api/messages").status_code == 401
@@ -363,6 +433,66 @@ async def test_transcript_returns_newest_first_and_paginates_by_cursor(
     older = client.get(f"/api/messages?before_id={before_id}")
     assert older.status_code == 200
     assert older.json() == []
+
+
+@pytest.mark.asyncio
+async def test_transcript_feed_pages_event_groups_as_units_and_eager_loads_children(
+    client: TestClient,
+    fake_oidc: FakeOidcClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    parent_id, child_ids, _ = await seed_event_group(session_factory, filler_count=29)
+    complete_sign_in(client, fake_oidc, 42)
+
+    response = client.get("/api/messages")
+    assert response.status_code == 200, response.text
+    rows = response.json()
+    by_id = {row["id"]: row for row in rows}
+
+    assert len(rows) == 32
+    assert parent_id in by_id
+    assert all(child_id in by_id for child_id in child_ids)
+    assert by_id[parent_id]["event_child_message_ids"] == child_ids
+    for child_id in child_ids:
+        assert by_id[child_id]["event_parent_message_id"] == parent_id
+    assert [row["id"] for row in rows] == sorted(by_id, reverse=True)
+
+
+@pytest.mark.asyncio
+async def test_transcript_forward_poll_carries_group_context_with_a_child_answer(
+    client: TestClient,
+    fake_oidc: FakeOidcClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    parent_id, child_ids, _ = await seed_event_group(session_factory)
+    child_id = child_ids[0]
+    complete_sign_in(client, fake_oidc, 42)
+
+    async with session_factory() as session:
+        child = await session.get(MessageRow, child_id)
+        assert child is not None
+        sent = datetime(2026, 1, 1, 12, 1, tzinfo=UTC)
+        answer = MessageRow(
+            channel_id=child.channel_id,
+            external_id=9000,
+            direction="outbound",
+            body="Saved: workout, bench-press",
+            sent_at=sent,
+            source_changed_at=sent,
+            last_update_id=None,
+            timezone="UTC",
+            status="ignored",
+            generation=0,
+            in_reply_to_id=child_id,
+        )
+        session.add(answer)
+        await session.commit()
+        answer_id = answer.id
+
+    rows = client.get(f"/api/messages?after_id={child_id}").json()
+    assert [row["id"] for row in rows] == [parent_id, *child_ids, answer_id]
+    assert rows[0]["event_child_message_ids"] == child_ids
+    assert rows[1]["event_parent_message_id"] == parent_id
 
 
 @pytest.mark.asyncio

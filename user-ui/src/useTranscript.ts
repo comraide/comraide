@@ -11,7 +11,7 @@ export interface Transcript {
   hasMore: boolean;
   gapsBefore: ReadonlySet<number>;
   gapsAfter: ReadonlySet<number>;
-  loadOlder: (beforeId: number) => Promise<void>;
+  loadOlder: () => Promise<void>;
   loadAround: (messageId: number) => Promise<void>;
   loadGapBefore: (messageId: number) => Promise<void>;
   loadGapAfter: (messageId: number) => Promise<void>;
@@ -21,8 +21,33 @@ export interface Transcript {
 }
 
 // Rows keyed by id and ordered by it: the identity column is the chronological
-// order across channels. Incoming rows overwrite stale copies only when their
-// source watermark moved, so an older snapshot never rewrites a newer one.
+// order across channels. Incoming rows overwrite copies when their source
+// watermark, processing state or server-derived event grouping moved.
+function sameChildIds(left: number[] | null | undefined, right: number[] | null | undefined): boolean {
+  if (!Array.isArray(left) || !Array.isArray(right)) {
+    return !Array.isArray(left) && !Array.isArray(right);
+  }
+  return left.length === right.length && left.every((id, index) => id === right[index]);
+}
+
+function rowChanged(existing: TranscriptMessage, incoming: TranscriptMessage): boolean {
+  return (
+    existing.source_changed_at !== incoming.source_changed_at ||
+    existing.body !== incoming.body ||
+    existing.status !== incoming.status ||
+    (existing.event_parent_message_id ?? null) !== (incoming.event_parent_message_id ?? null) ||
+    !sameChildIds(existing.event_child_message_ids, incoming.event_child_message_ids)
+  );
+}
+
+function isFeedAnchor(row: TranscriptMessage): boolean {
+  return (row.event_parent_message_id ?? null) === null;
+}
+
+function anchorIds(rows: TranscriptMessage[]): number[] {
+  return rows.filter(isFeedAnchor).map((row) => row.id);
+}
+
 function mergeRows(
   current: TranscriptMessage[],
   incoming: TranscriptMessage[],
@@ -30,8 +55,19 @@ function mergeRows(
   const byId = new Map(current.map((row) => [row.id, row]));
   for (const row of incoming) {
     const existing = byId.get(row.id);
-    if (existing === undefined || existing.source_changed_at !== row.source_changed_at) {
+    if (existing === undefined || rowChanged(existing, row)) {
       byId.set(row.id, row);
+    }
+  }
+  for (const parent of incoming) {
+    if (!Array.isArray(parent.event_child_message_ids)) {
+      continue;
+    }
+    const attached = new Set(parent.event_child_message_ids);
+    for (const row of [...byId.values()]) {
+      if ((row.event_parent_message_id ?? null) === parent.id && !attached.has(row.id)) {
+        byId.set(row.id, { ...row, event_parent_message_id: null });
+      }
     }
   }
   return [...byId.values()].sort((a, b) => a.id - b.id);
@@ -52,6 +88,7 @@ export function useTranscript(): Transcript {
   const [gapsBefore, setGapsBefore] = useState<ReadonlySet<number>>(new Set());
   const [gapsAfter, setGapsAfter] = useState<ReadonlySet<number>>(new Set());
   const newestIdRef = useRef(0);
+  const oldestAnchorIdRef = useRef(0);
   const watermarkRef = useRef('');
   const messagesRef = useRef<TranscriptMessage[]>([]);
 
@@ -73,8 +110,12 @@ export function useTranscript(): Transcript {
       try {
         const batch = await fetchMessages();
         trackNewest(batch);
+        const anchors = anchorIds(batch);
+        if (anchors.length > 0) {
+          oldestAnchorIdRef.current = Math.min(...anchors);
+        }
         setMessages([...batch].reverse());
-        setHasMore(batch.length === TRANSCRIPT_PAGE_SIZE);
+        setHasMore(anchors.length === TRANSCRIPT_PAGE_SIZE);
       } finally {
         setLoading(false);
       }
@@ -99,10 +140,18 @@ export function useTranscript(): Transcript {
     return () => window.clearInterval(timer);
   }, [trackNewest]);
 
-  const loadOlder = useCallback(async (beforeId: number) => {
+  const loadOlder = useCallback(async () => {
+    const beforeId = oldestAnchorIdRef.current;
+    if (beforeId === 0) {
+      return;
+    }
     const batch = await fetchMessages(beforeId);
+    const anchors = anchorIds(batch);
+    if (anchors.length > 0) {
+      oldestAnchorIdRef.current = Math.min(...anchors);
+    }
     setMessages((current) => mergeRows(current, [...batch].reverse()));
-    if (batch.length < TRANSCRIPT_PAGE_SIZE) {
+    if (anchors.length < TRANSCRIPT_PAGE_SIZE) {
       setHasMore(false);
     }
   }, []);

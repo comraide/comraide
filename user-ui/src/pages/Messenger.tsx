@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } f
 import { deleteMessage, editMessage, sendMessage } from '../api';
 import type { TranscriptMessage } from '../api';
 import { useAuth } from '../auth';
-import { MessageBubble } from '../components/MessageBubble';
+import { EventGroupBubble, MessageBubble } from '../components/MessageBubble';
 import { useI18n } from '../i18n';
 import { useTranscript } from '../useTranscript';
 import { useOngoingEvent } from '../useOngoingEvent';
@@ -155,14 +155,13 @@ export function MessengerPage() {
   }, [pendingScrollId, messages]);
 
   const handleLoadOlder = useCallback(async () => {
-    const oldest = messages[0];
-    if (oldest === undefined) {
+    if (messages.length === 0) {
       return;
     }
     if (scrollRef.current) {
       prependHeight.current = scrollRef.current.scrollHeight;
     }
-    await loadOlder(oldest.id);
+    await loadOlder();
   }, [messages, loadOlder]);
 
   const submit = useCallback(async () => {
@@ -301,23 +300,41 @@ export function MessengerPage() {
                       {t('webui.load_more')}
                     </button>
                   )}
-                  <MessageBubble
-                    message={item.message}
-                    answer={item.answer}
-                    editing={editingId === item.message.id}
-                    editDraft={editDraft}
-                    active={activeId === item.message.id}
-                    confirmingDelete={confirmingDeleteId === item.message.id}
-                    onToggleActive={() => toggleActive(item.message)}
-                    onEditDraftChange={setEditDraft}
-                    onEditStart={() => startEdit(item.message)}
-                    onEditCancel={() => setEditingId(null)}
-                    onEditSave={() => void saveEdit()}
-                    onDeleteRequest={() => setConfirmingDeleteId(item.message.id)}
-                    onDeleteConfirm={() => void confirmDelete(item.message)}
-                    onDeleteCancel={() => setConfirmingDeleteId(null)}
-                    onReplyClick={(sourceId) => void handleReplyClick(sourceId)}
-                  />
+                  {item.kind === 'event-group' ? (
+                    <EventGroupBubble
+                      parts={item.parts}
+                      editingId={editingId}
+                      editDraft={editDraft}
+                      activeId={activeId}
+                      confirmingDeleteId={confirmingDeleteId}
+                      onToggleActive={toggleActive}
+                      onEditDraftChange={setEditDraft}
+                      onEditStart={startEdit}
+                      onEditCancel={() => setEditingId(null)}
+                      onEditSave={() => void saveEdit()}
+                      onDeleteRequest={(message) => setConfirmingDeleteId(message.id)}
+                      onDeleteConfirm={(message) => void confirmDelete(message)}
+                      onDeleteCancel={() => setConfirmingDeleteId(null)}
+                    />
+                  ) : (
+                    <MessageBubble
+                      message={item.message}
+                      answer={item.answer}
+                      editing={editingId === item.message.id}
+                      editDraft={editDraft}
+                      active={activeId === item.message.id}
+                      confirmingDelete={confirmingDeleteId === item.message.id}
+                      onToggleActive={() => toggleActive(item.message)}
+                      onEditDraftChange={setEditDraft}
+                      onEditStart={() => startEdit(item.message)}
+                      onEditCancel={() => setEditingId(null)}
+                      onEditSave={() => void saveEdit()}
+                      onDeleteRequest={() => setConfirmingDeleteId(item.message.id)}
+                      onDeleteConfirm={() => void confirmDelete(item.message)}
+                      onDeleteCancel={() => setConfirmingDeleteId(null)}
+                      onReplyClick={(sourceId) => void handleReplyClick(sourceId)}
+                    />
+                  )}
                   {gapsAfter.has(item.message.id) && (
                     <button
                       type="button"

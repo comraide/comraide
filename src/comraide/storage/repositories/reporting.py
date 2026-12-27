@@ -1,5 +1,6 @@
 """Read-model queries for transcripts, statistics and user administration."""
 
+from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -244,24 +245,43 @@ async def transcript_page(
 
 
 SourceMessageRow = aliased(MessageRow)
+ChildEventRow = aliased(EventRow)
+ParentEventRow = aliased(EventRow)
+EventParentLink = (
+    select(
+        ChildEventRow.message_id.label("child_message_id"),
+        func.min(ParentEventRow.message_id).label("parent_message_id"),
+    )
+    .select_from(ChildEventRow)
+    .join(ParentEventRow, ChildEventRow.parent_id == ParentEventRow.id)
+    .where(ChildEventRow.message_id != ParentEventRow.message_id)
+    .group_by(ChildEventRow.message_id)
+    .subquery()
+)
+TranscriptRowTuple = tuple[MessageRow, str, int | None, str | None, int | None]
 
 
-def _transcript_select() -> Select[tuple[MessageRow, str, int, str]]:
+def _transcript_select() -> Select[TranscriptRowTuple]:
     # Notification rows reference their reminder; the second join reaches the
     # message that created it, so the client can render the reply excerpt
     # without having the source loaded.
     return (
-        select(MessageRow, ChannelRow.type, ReminderRow.message_id, SourceMessageRow.body)
+        select(
+            MessageRow,
+            ChannelRow.type,
+            ReminderRow.message_id,
+            SourceMessageRow.body,
+            EventParentLink.c.parent_message_id,
+        )
         .join(ChannelRow, ChannelRow.id == MessageRow.channel_id)
         .outerjoin(ReminderRow, ReminderRow.id == MessageRow.reminder_id)
         .outerjoin(SourceMessageRow, SourceMessageRow.id == ReminderRow.message_id)
+        .outerjoin(EventParentLink, EventParentLink.c.child_message_id == MessageRow.id)
     )
 
 
-def _to_transcript_message(
-    row: Row[tuple[MessageRow, str, int, str]],
-) -> TranscriptMessage:
-    message, channel_type, source_id, source_body = row._tuple()
+def _to_transcript_message(row: Row[TranscriptRowTuple]) -> TranscriptMessage:
+    message, channel_type, source_id, source_body, event_parent_message_id = row._tuple()
     source = None
     if source_id is not None and source_body is not None:
         source = ReminderSource(id=source_id, body=source_body)
@@ -276,7 +296,130 @@ def _to_transcript_message(
         source_changed_at=ensure_aware_utc(message.source_changed_at),
         reminder_source=source,
         meta=message.meta,
+        event_parent_message_id=(
+            int(event_parent_message_id) if event_parent_message_id is not None else None
+        ),
     )
+
+
+async def _transcript_messages_by_ids(
+    session: AsyncSession,
+    *,
+    user_id: int,
+    message_ids: set[int],
+) -> list[TranscriptMessage]:
+    if not message_ids:
+        return []
+    rows = await session.execute(
+        _transcript_select().where(
+            ChannelRow.user_id == user_id,
+            MessageRow.id.in_(message_ids),
+        )
+    )
+    return [_to_transcript_message(row) for row in rows]
+
+
+async def _event_child_links(
+    session: AsyncSession,
+    *,
+    user_id: int,
+    parent_ids: list[int],
+) -> list[tuple[int, int]]:
+    if not parent_ids:
+        return []
+    rows = await session.execute(
+        select(
+            EventParentLink.c.child_message_id,
+            EventParentLink.c.parent_message_id,
+        )
+        .select_from(EventParentLink)
+        .join(MessageRow, MessageRow.id == EventParentLink.c.child_message_id)
+        .join(ChannelRow, ChannelRow.id == MessageRow.channel_id)
+        .where(
+            ChannelRow.user_id == user_id,
+            EventParentLink.c.parent_message_id.in_(parent_ids),
+        )
+        .order_by(
+            EventParentLink.c.child_message_id,
+            EventParentLink.c.parent_message_id,
+        )
+    )
+    return [(int(row.child_message_id), int(row.parent_message_id)) for row in rows]
+
+
+async def _expand_event_hierarchy(
+    session: AsyncSession,
+    *,
+    user_id: int,
+    messages: list[TranscriptMessage],
+) -> list[TranscriptMessage]:
+    """Batch-load cross-message event ancestors and descendants for one slice.
+
+    Both directions walk one generation per round rather than one query per
+    message; almost every activity has exactly one generation, and longer
+    chains can only arise when one message both continues an activity and
+    opens the next one.
+    """
+    rows_by_id = {message.id: message for message in messages}
+    while True:
+        missing_parent_ids = {
+            message.event_parent_message_id
+            for message in rows_by_id.values()
+            if message.event_parent_message_id is not None
+            and message.event_parent_message_id not in rows_by_id
+        }
+        parents = await _transcript_messages_by_ids(
+            session,
+            user_id=user_id,
+            message_ids={parent for parent in missing_parent_ids if parent is not None},
+        )
+        if not parents:
+            break
+        for parent in parents:
+            rows_by_id[parent.id] = parent
+
+    direct_children: dict[int, set[int]] = {}
+    frontier = sorted(
+        message.id
+        for message in rows_by_id.values()
+        if message.direction == Direction.INBOUND.value
+    )
+    processed = set(frontier)
+    while frontier:
+        links = await _event_child_links(session, user_id=user_id, parent_ids=frontier)
+        if not links:
+            break
+        missing_ids: set[int] = set()
+        child_ids: set[int] = set()
+        for child_id, parent_id in links:
+            direct_children.setdefault(parent_id, set()).add(child_id)
+            child_ids.add(child_id)
+            if child_id not in rows_by_id:
+                missing_ids.add(child_id)
+        for child in await _transcript_messages_by_ids(
+            session,
+            user_id=user_id,
+            message_ids=missing_ids,
+        ):
+            rows_by_id[child.id] = child
+        frontier = sorted(child_ids - processed)
+        processed.update(child_ids)
+
+    return [
+        replace(
+            message,
+            event_child_message_ids=tuple(sorted(direct_children.get(message.id, ()))),
+        )
+        for message in rows_by_id.values()
+    ]
+
+
+def _sorted_transcript_rows(
+    messages: list[TranscriptMessage],
+    *,
+    newest_first: bool,
+) -> list[TranscriptMessage]:
+    return sorted(messages, key=lambda message: message.id, reverse=newest_first)
 
 
 async def transcript_batch(
@@ -286,7 +429,10 @@ async def transcript_batch(
     before_id: int | None,
     limit: int,
 ) -> list[TranscriptMessage]:
-    conditions: list[ColumnElement[bool]] = [ChannelRow.user_id == user_id]
+    conditions: list[ColumnElement[bool]] = [
+        ChannelRow.user_id == user_id,
+        EventParentLink.c.child_message_id.is_(None),
+    ]
     if before_id is not None:
         conditions.append(MessageRow.id < before_id)
     rows = await session.execute(
@@ -295,7 +441,9 @@ async def transcript_batch(
         .order_by(MessageRow.id.desc())
         .limit(limit)
     )
-    return [_to_transcript_message(row) for row in rows]
+    top_level = [_to_transcript_message(row) for row in rows]
+    expanded = await _expand_event_hierarchy(session, user_id=user_id, messages=top_level)
+    return _sorted_transcript_rows(expanded, newest_first=True)
 
 
 async def transcript_after(
@@ -318,7 +466,24 @@ async def transcript_after(
         .order_by(MessageRow.id)
         .limit(limit)
     )
-    return [_to_transcript_message(row) for row in rows]
+    messages = [_to_transcript_message(row) for row in rows]
+    present_ids = {message.id for message in messages}
+    missing_origin_ids = {
+        message.in_reply_to_id
+        for message in messages
+        if message.in_reply_to_id is not None and message.in_reply_to_id not in present_ids
+    }
+    origins = await _transcript_messages_by_ids(
+        session,
+        user_id=user_id,
+        message_ids={origin for origin in missing_origin_ids if origin is not None},
+    )
+    expanded = await _expand_event_hierarchy(
+        session,
+        user_id=user_id,
+        messages=messages + origins,
+    )
+    return _sorted_transcript_rows(expanded, newest_first=False)
 
 
 async def transcript_around(
@@ -354,7 +519,9 @@ async def transcript_around(
     )
     before_rows = [_to_transcript_message(row) for row in before]
     after_rows = [_to_transcript_message(row) for row in after]
-    return list(reversed(before_rows)) + after_rows
+    rows = list(reversed(before_rows)) + after_rows
+    expanded = await _expand_event_hierarchy(session, user_id=user_id, messages=rows)
+    return _sorted_transcript_rows(expanded, newest_first=False)
 
 
 async def user_exists(session: AsyncSession, *, user_id: int) -> bool:

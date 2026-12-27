@@ -77,6 +77,8 @@ class TranscriptMessage:
     source_changed_at: datetime | None = None
     reminder_source: ReminderSource | None = None
     meta: dict[str, object] | None = None
+    event_parent_message_id: int | None = None
+    event_child_message_ids: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

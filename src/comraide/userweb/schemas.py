@@ -29,6 +29,8 @@ class TranscriptMessageOut(BaseModel):
     source_changed_at: datetime
     reminder_source: ReminderSourceOut | None = None
     html: str | None = None
+    event_parent_message_id: int | None = None
+    event_child_message_ids: list[int] | None = None
 
 
 class MessageIn(BaseModel):
