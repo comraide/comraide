@@ -6,7 +6,7 @@ export COMRAIDE_TEST_DATABASE_URL
 COMRAIDE_ENV_FILE ?= .env.dev
 export COMRAIDE_ENV_FILE
 
-.PHONY: setup migrate test check security eval compose-config bot web dev-admin-ui dev
+.PHONY: setup migrate schema-docs test check security eval compose-config bot web dev-admin-ui dev
 
 setup:
 	uv python install 3.15
@@ -14,6 +14,9 @@ setup:
 
 migrate:
 	uv run alembic upgrade head
+
+schema-docs:
+	uv run python scripts/generate_schema_docs.py
 
 test:
 	uv run pytest

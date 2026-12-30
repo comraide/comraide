@@ -110,6 +110,8 @@ Seven application tables - `users`, `channels`, `messages`, `events`, `user_fact
 
 Language preference writes follow the fill-only-if-empty rule for automatic sources: the Telegram `from_user.language_code` value writes `users.language_code` only while it is NULL, NULL never changes anything, and a model-detected non-English message language fills an empty preference with its raw code after successful extraction (detected English never fills). The `/language` inline-keyboard choice writes unconditionally, making manual choices sticky; the automatic option resets the preference to NULL. Extraction-flow replies use the detected message language when a catalog exists for it; command responses, reports, failure messages and extraction prompts use the stored effective locale, with unsupported or absent codes falling back to `en` without rewriting the stored raw value. Only inbound ready rows participate in reporting joins. Store commands, conversations without events and successful bot replies as ignored. This status excludes them from reporting while retaining the transcript. No duplicate transcript in logs. No broad GIN index without a measured query. The hierarchy depth and the parent-child message correspondence are enforced in application code; insertion order comes from the identity column.
 
+Whenever a change adds or alters an Alembic migration or the SQLAlchemy row models, regenerate the schema documentation in the same diff with `make schema-docs` and commit both generated artifacts: `docs/database-schema.png`, which is embedded in the README, and `docs/database-schema.md`, the canonical quick-read schema reference for future agents. Never edit those generated artifacts manually. If a migration creates or removes database objects outside SQLAlchemy table metadata, such as sequences or triggers, mirror that change in `scripts/generate_schema_docs.py` before regenerating. Rendering the PNG requires the Graphviz `dot` executable.
+
 ## Update processing
 
 1. Verify the numeric Telegram sender ID against `ALLOWED_USER_IDS` before any persistence, reply or inference. An empty or unset list means every sender is accepted; a non-empty comma-separated list restricts access to those users. Always require a private chat. Ignore unrelated updates. Handle both new text and `edited_message`. Do not discard pending updates on startup. On every channel, drop intake of users whose `blocked_at` is set before any persistence, reply or inference.
@@ -153,6 +155,7 @@ Provide these non-interactive commands in the Makefile and README:
 |---|---|
 | `make setup` | Frozen dependency install after the initial lockfile is generated |
 | `make migrate` | Apply reviewed migrations to the configured application database |
+| `make schema-docs` | Regenerate the committed database schema PNG and Markdown reference after model or migration changes |
 | `make test` | Run deterministic unit and PostgreSQL integration tests |
 | `make check` | Lint, strict types, tests with coverage and migration drift check against a disposable database |
 | `make security` | Dependency and secret scans |

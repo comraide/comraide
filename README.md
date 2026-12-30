@@ -70,9 +70,13 @@ Honest limitations: only text is understood — photos, voice messages and files
 
 One Python application runs as three processes — the bot, which polls Telegram outward and needs no inbound access, the web admin interface and the user-facing web interface — backed by one PostgreSQL database. A Traefik reverse proxy provides automatic HTTPS for both web interfaces. The backend follows a domain-driven hexagonal architecture (see `AGENTS.md`); the AI conversation is a single strictly validated structured exchange, with no autonomous agent loop, no tools and no database access for the model. Docker images for servers are built and published by CI only after all quality checks pass, and the installer downloads the prebuilt image rather than building anything on your server.
 
+![Database schema diagram](docs/database-schema.png)
+
+The generated [database schema reference](docs/database-schema.md) lists every application table, column, constraint, index and relationship.
+
 ## Development
 
-You need Python 3.15, uv, PostgreSQL 18 and Node.js 24. Clone the repository, then:
+You need Python 3.15, uv, PostgreSQL 18 and Node.js 24. Regenerating the database schema documentation additionally requires the Graphviz `dot` executable (`graphviz` in Debian/Ubuntu and Homebrew packages). Clone the repository, then:
 
 ```sh
 make setup
@@ -88,6 +92,7 @@ Configuration is split by environment: `.env.dev` configures everything that run
 |---|---|
 | `make setup` | frozen dependency install from the committed lockfile |
 | `make migrate` | apply database migrations to the configured database |
+| `make schema-docs` | regenerate the database schema PNG and Markdown reference |
 | `make test` | unit and PostgreSQL integration tests |
 | `make check` | lint, strict types, import-boundary contracts, tests with coverage, migration drift check |
 | `make security` | dependency and secret scanning |
